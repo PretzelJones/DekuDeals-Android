@@ -101,4 +101,14 @@ class ListingUrlTest {
         assertEquals(listOf("Zelda", "mario"), list)
         assertEquals(listOf("red dead 2"), SearchHistory.matching("red", listOf("zelda", "red dead 2")))
     }
+
+    @Test fun adBlockDomains() {
+        assertTrue(AdBlock.blocks("cdn.intergient.com"))
+        assertTrue(AdBlock.blocks("securepubads.g.doubleclick.net"))
+        assertTrue(AdBlock.blocks("pagead2.googlesyndication.com"))
+        assertFalse(AdBlock.blocks("www.dekudeals.com"))
+        assertFalse(AdBlock.blocks("cdn.dekudeals.com"))
+        assertFalse(AdBlock.blocks("challenges.cloudflare.com"))
+        assertFalse(AdBlock.blocks("notdoubleclick.net.example.com"))
+    }
 }
