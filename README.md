@@ -25,4 +25,6 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - Bars are solid; the page sits below them instead of scrolling under a translucent bar.
 - The store button shows only its icon until a store is chosen.
+- `assets/viewport.js` lays pages out at least 402 CSS px wide (iPhone width) and scales them to fit, so
+  narrow phones (e.g. 360 dp) don't look zoomed in compared with iOS.
 - `docs/ic_launcher_foreground.svg` is the icon foreground (same DD artwork, smaller for the adaptive icon mask).

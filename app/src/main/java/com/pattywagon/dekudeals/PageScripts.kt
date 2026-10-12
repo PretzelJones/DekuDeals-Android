@@ -16,6 +16,9 @@ object PageScripts {
     /** Adds the scripts to run on every page. False if this WebView can't; then call [source] after each load. */
     fun install(context: Context, web: WebView): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
+        // Runs at document start itself (not at DOMContentLoaded), so the page is laid out wide from the start.
+        val viewport = context.assets.open("viewport.js").bufferedReader().use { it.readText() }
+        WebViewCompat.addDocumentStartJavaScript(web, viewport, setOf(Config.ORIGIN))
         WebViewCompat.addDocumentStartJavaScript(web, source(context), setOf(Config.ORIGIN))
         return true
     }

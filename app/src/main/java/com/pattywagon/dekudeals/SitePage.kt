@@ -45,6 +45,9 @@ class SitePage(private val context: Context, val tab: SiteTab, private val pages
         CookieManager.getInstance().setAcceptCookie(true)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        // Needed for a fixed-width viewport (viewport.js) to be scaled to fit the screen.
+        web.settings.useWideViewPort = true
+        web.settings.loadWithOverviewMode = true
         web.webViewClient = Client()
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
