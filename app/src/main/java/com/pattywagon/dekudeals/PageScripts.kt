@@ -6,12 +6,12 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
- * The page scripts shared with the iOS app (the .js files in assets, copied from AdSlots.swift, OfferCheck.swift and
- * ImagePreload.swift). iOS runs them when the document finishes parsing; Android can only add scripts at
+ * The page scripts shared with the iOS app (the .js files in assets, copied from AdSlots.swift, OfferCheck.swift,
+ * ImagePreload.swift and FormatRows.swift). iOS runs them when the document finishes parsing; Android can only add scripts at
  * document start, so each waits for DOMContentLoaded.
  */
 object PageScripts {
-    private val files = listOf("ad_slots.js", "offer_check.js", "image_preload.js")
+    private val files = listOf("ad_slots.js", "offer_check.js", "image_preload.js", "format_rows.js")
 
     /** Adds the scripts to run on every page. False if this WebView can't; then call [source] after each load. */
     fun install(context: Context, web: WebView): Boolean {
