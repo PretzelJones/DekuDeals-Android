@@ -11,7 +11,7 @@ import androidx.webkit.WebViewFeature
  * document start, so each waits for DOMContentLoaded.
  */
 object PageScripts {
-    private val files = listOf("ad_slots.js", "offer_check.js", "image_preload.js", "format_rows.js")
+    private val files = listOf("ad_slots.js", "offer_check.js", "image_preload.js", "format_rows.js", "scroll_restore.js")
 
     /** Adds the scripts to run on every page. False if this WebView can't; then call [source] after each load. */
     fun install(context: Context, web: WebView): Boolean {

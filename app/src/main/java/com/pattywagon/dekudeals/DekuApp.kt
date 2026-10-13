@@ -113,7 +113,7 @@ private fun SitePageView(page: SitePage, pages: TabPages, history: SearchHistory
     Column(Modifier.fillMaxSize().imePadding()) {
         Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.statusBarsPadding()) {
-                if (showsFilters) FilterBar(pages, showsStores)
+                if (showsFilters) FilterBar(pages, page.tab, showsStores)
                 if (page.isLoading) {
                     LinearProgressIndicator(progress = { page.progress }, modifier = Modifier.fillMaxWidth())
                 }
@@ -133,14 +133,14 @@ private fun SitePageView(page: SitePage, pages: TabPages, history: SearchHistory
 }
 
 @Composable
-private fun FilterBar(pages: TabPages, showsStores: Boolean) {
-    val filters = pages.filters
+private fun FilterBar(pages: TabPages, tab: SiteTab, showsStores: Boolean) {
+    val filters = pages.filters(tab)
     Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
             Format.entries.forEachIndexed { i, format ->
                 SegmentedButton(
                     selected = filters.format == format,
-                    onClick = { pages.setFormat(format) },
+                    onClick = { pages.setFormat(tab, format) },
                     shape = SegmentedButtonDefaults.itemShape(i, Format.entries.size),
                     icon = {},
                 ) { Text(format.title, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
@@ -148,14 +148,14 @@ private fun FilterBar(pages: TabPages, showsStores: Boolean) {
         }
         if (showsStores) {
             Spacer(Modifier.size(8.dp))
-            StoreMenu(pages)
+            StoreMenu(pages, tab)
         }
     }
 }
 
 @Composable
-private fun StoreMenu(pages: TabPages) {
-    val filters = pages.filters
+private fun StoreMenu(pages: TabPages, tab: SiteTab) {
+    val filters = pages.filters(tab)
     var open by remember { mutableStateOf(false) }
     val label = when (filters.stores.size) {
         0 -> "Store"
@@ -177,10 +177,10 @@ private fun StoreMenu(pages: TabPages) {
         }
         // Stays open while toggling. Every row reserves the checkmark column, so names don't shift.
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            CheckRow("Any store", filters.stores.isEmpty()) { pages.setStores(emptySet()) }
+            CheckRow("Any store", filters.stores.isEmpty()) { pages.setStores(tab, emptySet()) }
             HorizontalDivider()
             Stores.selling(filters.format).forEach { store ->
-                CheckRow(store.name, store.key in filters.stores) { pages.toggleStore(store.key) }
+                CheckRow(store.name, store.key in filters.stores) { pages.toggleStore(tab, store.key) }
             }
         }
     }

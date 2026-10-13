@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        pages = TabPages(this, Filters(prefs))
+        pages = TabPages(this, Filters(prefs), Filters.forLists())
         history = SearchHistory(prefs)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {

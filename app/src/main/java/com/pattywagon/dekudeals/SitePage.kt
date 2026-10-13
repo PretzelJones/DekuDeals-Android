@@ -25,6 +25,9 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
  */
 @SuppressLint("SetJavaScriptEnabled")
 class SitePage(private val context: Context, val tab: SiteTab, private val pages: TabPages) {
+    /** The filters this tab uses: Browse and Search share the saved ones, Wishlist and Collection start at All. */
+    val filters: Filters get() = pages.filters(tab)
+
     var url by mutableStateOf<String?>(null)
         private set
     var progress by mutableFloatStateOf(0f)
@@ -72,7 +75,7 @@ class SitePage(private val context: Context, val tab: SiteTab, private val pages
 
     fun load(target: String) {
         error = null
-        web.loadUrl(pages.redirect(target) ?: target)
+        web.loadUrl(pages.redirect(tab, target) ?: target)
     }
 
     fun goToRoot() = load(tab.rootUrl)
@@ -83,9 +86,9 @@ class SitePage(private val context: Context, val tab: SiteTab, private val pages
     }
 
     /** Reloads the page if its filters differ from the chosen ones. */
-    fun applyFilters(format: Format, stores: Set<String>) {
+    fun applyFilters() {
         val current = web.url ?: return
-        val updated = ListingUrl.applying(format, stores, current)
+        val updated = ListingUrl.applying(filters.format, filters.stores, current)
         if (updated != current) web.loadUrl(updated)
     }
 
@@ -104,7 +107,7 @@ class SitePage(private val context: Context, val tab: SiteTab, private val pages
                 }
                 return true
             }
-            val replacement = pages.redirect(target.toString()) ?: return false
+            val replacement = pages.redirect(tab, target.toString()) ?: return false
             view.loadUrl(replacement)
             return true
         }
@@ -122,7 +125,7 @@ class SitePage(private val context: Context, val tab: SiteTab, private val pages
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             this@SitePage.url = url
             canGoBack = view.canGoBack()
-            pages.followFilters(url)
+            pages.followFilters(tab, url)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
@@ -134,33 +137,39 @@ class SitePage(private val context: Context, val tab: SiteTab, private val pages
     }
 }
 
-/** Keeps one page per tab for the life of the app and applies filter changes to all of them. */
-class TabPages(context: Context, val filters: Filters) {
+/** Keeps one page per tab for the life of the app and applies filter changes to the right ones. */
+class TabPages(context: Context, private val mainFilters: Filters, private val listFilters: Filters) {
     val pages: Map<SiteTab, SitePage> = SiteTab.entries.associateWith { SitePage(context, it, this) }
 
     fun page(tab: SiteTab) = pages.getValue(tab)
 
-    fun redirect(url: String): String? = ListingUrl.redirect(url, filters.format, filters.stores)
+    fun filters(tab: SiteTab) = if (tab.usesListFilters) listFilters else mainFilters
 
-    fun setFormat(format: Format) {
-        filters.chooseFormat(format)
+    fun redirect(tab: SiteTab, url: String): String? = filters(tab).let { ListingUrl.redirect(url, it.format, it.stores) }
+
+    fun setFormat(tab: SiteTab, format: Format) {
+        filters(tab).chooseFormat(format)
         applyAll()
     }
 
-    fun setStores(stores: Set<String>) {
-        filters.chooseStores(stores)
+    fun setStores(tab: SiteTab, stores: Set<String>) {
+        filters(tab).chooseStores(stores)
         applyAll()
     }
 
-    fun toggleStore(key: String) = setStores(if (key in filters.stores) filters.stores - key else filters.stores + key)
+    fun toggleStore(tab: SiteTab, key: String) {
+        val f = filters(tab)
+        setStores(tab, if (key in f.stores) f.stores - key else f.stores + key)
+    }
 
-    private fun applyAll() = pages.values.forEach { it.applyFilters(filters.format, filters.stores) }
+    private fun applyAll() = pages.values.forEach { it.applyFilters() }
 
-    /** A page that carries a different filter (the site's own filters or links): the controls follow. */
-    fun followFilters(url: String) {
+    /** A page that carries a different filter (the site's own filters or links): the tab's controls follow. */
+    fun followFilters(tab: SiteTab, url: String) {
+        val f = filters(tab)
         var changed = false
-        ListingUrl.format(url)?.let { if (it != filters.format) { filters.chooseFormat(it); changed = true } }
-        ListingUrl.stores(url).let { if (it.isNotEmpty() && it != filters.stores) { filters.chooseStores(it); changed = true } }
+        ListingUrl.format(url)?.let { if (it != f.format) { f.chooseFormat(it); changed = true } }
+        ListingUrl.stores(url).let { if (it.isNotEmpty() && it != f.stores) { f.chooseStores(it); changed = true } }
         if (changed) applyAll()
     }
 }

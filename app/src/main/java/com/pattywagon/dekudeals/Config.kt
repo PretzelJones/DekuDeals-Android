@@ -16,6 +16,9 @@ enum class SiteTab(val title: String, val path: String) {
 
     val rootUrl: String get() = Config.url(path)
 
+    /** Wishlist and Collection hold both physical and digital games, so they ignore the saved format. */
+    val usesListFilters: Boolean get() = this == WISHLIST || this == COLLECTION
+
     /** Tabs that show the format control before their first page loads. */
     val usesFormat: Boolean get() = this == BROWSE || this == SEARCH
 }
