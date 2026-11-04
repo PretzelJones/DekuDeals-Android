@@ -39,6 +39,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.NorthWest
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -142,6 +146,7 @@ fun DekuApp(app: AppState) {
                 LaunchedEffect(Unit) { tabPage.setBottomSafe(navBar.value); tabPage.start() }
                 Box(Modifier.fillMaxSize()) {
                     PageView(tabPage, visible = tab == selection)
+                    if (tab == selection && tabPage.showsSearchBar) SearchHistoryList(tabPage, app.searchHistory, topBarBottom)
                     if (tab == SiteTab.BROWSE) {
                         // The menu stays until the chosen page is showing behind it.
                         AnimatedVisibility(browseMenu && tab == selection, enter = fadeIn(), exit = fadeOut(tween(250))) {
@@ -233,6 +238,11 @@ private fun SearchField(page: SitePage) {
     val focusManager = LocalFocusManager.current
     LaunchedEffect(page.url) { page.searchQuery?.let { query = it } }
     LaunchedEffect(page.searchRequest) { if (page.searchRequest > 0) try { focus.requestFocus() } catch (e: Exception) {} }
+    LaunchedEffect(query) { page.searchDraft = query }
+    LaunchedEffect(page.searchPrefill) { if (page.searchPrefill > 0) { query = page.searchDraft; try { focus.requestFocus() } catch (e: Exception) {} } }
+    // A search chosen from the recent ones puts the keyboard away.
+    LaunchedEffect(page.url) { if (searching) focusManager.clearFocus() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { page.searchFocused = false } }
     fun search() {
         val text = query.trim()
         focusManager.clearFocus()
@@ -250,7 +260,7 @@ private fun SearchField(page: SitePage) {
                     cursorBrush = SolidColor(Theme.blue),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
                     keyboardActions = KeyboardActions(onSearch = { search() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { searching = it.isFocused })
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { searching = it.isFocused; page.searchFocused = it.isFocused })
             }
             if (searching && query.isNotEmpty()) {
                 Icon(Icons.Filled.Cancel, contentDescription = "Clear", tint = muted, modifier = Modifier.size(20.dp).clickable { query = "" })
@@ -261,6 +271,38 @@ private fun SearchField(page: SitePage) {
                 focusManager.clearFocus()
                 query = page.searchQuery ?: ""
             })
+        }
+    }
+}
+
+/**
+ * The recent searches, over the page while the search field has the cursor: tap one to search again, the arrow puts it
+ * in the field to change, the cross removes it. They narrow as you type.
+ */
+@Composable
+private fun SearchHistoryList(page: SitePage, history: SearchHistory, topInset: Dp) {
+    val terms = history.matching(page.searchDraft)
+    if (!page.searchFocused || terms.isEmpty()) return
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(top = topInset)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Recent searches", color = muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton({ history.clear() }) { Text("Clear", color = Theme.blue) }
+        }
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(terms, key = { it }) { term ->
+                Row(Modifier.fillMaxWidth().clickable { page.search(term) }.padding(start = 16.dp, end = 4.dp).heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.History, null, tint = muted, modifier = Modifier.size(20.dp))
+                    Text(term, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                    Box(Modifier.size(44.dp).clickable { page.searchDraft = term; page.searchPrefill += 1 }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.NorthWest, "Use $term in the search field", tint = muted, modifier = Modifier.size(20.dp))
+                    }
+                    Box(Modifier.size(44.dp).clickable { history.remove(term) }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Close, "Remove $term", tint = muted, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
         }
     }
 }

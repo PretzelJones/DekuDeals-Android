@@ -67,6 +67,11 @@ class SitePage(
     var showsSearchBar = false
     /** Bumped when the Search tab is tapped, to put the cursor in the search field. */
     var searchRequest by mutableIntStateOf(0)
+    /** Whether the search field has the cursor, and what is typed in it (the recent searches follow it). */
+    var searchFocused by mutableStateOf(false)
+    var searchDraft by mutableStateOf("")
+    /** Bumped when a recent search is sent to the field to be changed (its text is [searchDraft]). */
+    var searchPrefill by mutableIntStateOf(0)
 
     val web = WebView(context)
     private val refresh = SwipeRefreshLayout(context)
@@ -334,7 +339,10 @@ class SitePage(
     }
 
     /** The site's results for a search typed in the app's search field. */
-    fun search(text: String) = open(Config.url("/search?q=") + java.net.URLEncoder.encode(text, "UTF-8"))
+    fun search(text: String) {
+        app.searchHistory.add(text)
+        open(Config.url("/search?q=") + java.net.URLEncoder.encode(text, "UTF-8"))
+    }
 
     /** What the page on screen searched for (a results page's `q`), "" on the search page itself, null elsewhere. */
     val searchQuery: String?

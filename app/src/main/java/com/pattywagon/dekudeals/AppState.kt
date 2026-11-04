@@ -13,6 +13,7 @@ class AppState(private val context: Context) {
     var menu by mutableStateOf<SiteMenu?>(null)
     val plan = GameFlyPlan(context)
     val gameFly = GameFlyCache(plan)
+    val searchHistory = SearchHistory(context)
 
     private val pages = mutableMapOf<SiteTab, SitePage>()
 
