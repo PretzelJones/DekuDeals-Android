@@ -1,0 +1,8 @@
+style start
+promo start
+menu end
+more end
+pc start
+alsoAvailable end
+controls end
+gameFly end

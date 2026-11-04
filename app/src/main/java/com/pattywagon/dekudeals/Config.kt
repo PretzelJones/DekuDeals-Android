@@ -1,24 +1,38 @@
 package com.pattywagon.dekudeals
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+
 object Config {
     const val ORIGIN = "https://www.dekudeals.com"
-    const val HOST = "www.dekudeals.com"
     fun url(path: String) = ORIGIN + path
+
+    /** A dekudeals.com address. */
+    fun isSite(host: String?): Boolean {
+        val h = host?.lowercase() ?: return false
+        return h == "dekudeals.com" || h.endsWith(".dekudeals.com")
+    }
 }
 
-/** The five sections of the app. Each one is a page on the site. */
-enum class SiteTab(val title: String, val path: String) {
-    BROWSE("Browse", "/games"),
-    SEARCH("Search", "/search"),
-    WISHLIST("Wishlist", "/wishlist"),
-    COLLECTION("Collection", "/collection"),
-    ACCOUNT("Account", "/account");
+/** Colors from Deku Deals' own site. */
+object Theme {
+    /** The site's cyan. */
+    val blue = Color(0xFF1CA8D9)
+}
+
+/** The tabs of the official Deku Deals app's bottom bar, each a page on the site. */
+enum class SiteTab(val title: String, val path: String, val icon: ImageVector) {
+    HOME("Home", "/", Icons.Filled.Home),
+    WISHLIST("Wishlist", "/wishlist", Icons.Filled.Notifications),
+    SEARCH("Search", "/mobile/search", Icons.Filled.Search),
+    COLLECTION("Collection", "/collection", Icons.Filled.Bookmark),
+    BROWSE("Browse", "/", Icons.Filled.GridView);
 
     val rootUrl: String get() = Config.url(path)
-
-    /** Wishlist and Collection hold both physical and digital games, so they ignore the saved format. */
-    val usesListFilters: Boolean get() = this == WISHLIST || this == COLLECTION
-
-    /** Tabs that show the format control before their first page loads. */
-    val usesFormat: Boolean get() = this == BROWSE || this == SEARCH
 }

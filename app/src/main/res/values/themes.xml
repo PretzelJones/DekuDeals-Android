@@ -1,5 +1,6 @@
 <resources>
-    <style name="Theme.DekuDeals" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+    <!-- Light in light mode (values-night has the dark one): web pages follow it for prefers-color-scheme. -->
+    <style name="Theme.DekuDeals" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
     </style>
 </resources>

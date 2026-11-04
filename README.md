@@ -1,8 +1,8 @@
 # Deku Deals (Android)
 
-Android port of the personal Deku Deals app (iOS repo: `~/Projects/iOS/DekuDeals`, which has the recon and design docs).
-A web view of dekudeals.com with a native format filter (All / Digital / Physical), multi-store filter, tabs,
-bottom search with history, and the same injected page scripts as iOS.
+Android version of the iOS web app (`~/Projects/iOS/DekuDealsWeb`): dekudeals.com in web views, one per tab, with the
+same top bar, floating tab bar and page selector, Sort / Filters sheets, Browse menu, account sheet with the GameFly
+settings, and the same page scripts.
 
 ## Build
 
@@ -12,19 +12,19 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/microsoft-21.jdk/Contents/Hom
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Layout
+## Layout (each file is a port of the iOS one in brackets; keep them in step)
 
-- `ListingUrl.kt`: URL rules (port of `ListingURL.swift`; keep in step). Tests in `app/src/test`.
-- `Stores.kt`, `Filters.kt`, `SearchHistory.kt`: store list, saved choices, recent searches.
-- `SitePage.kt`: one web view per tab, filter redirects, external links open in the browser.
-- `DekuApp.kt`: Compose UI.
-- `assets/*.js`: page scripts copied from the iOS app (`AdSlots`, `OfferCheck`, `ImagePreload`). They run at
-  DOMContentLoaded via `addDocumentStartJavaScript`.
+- `FormatUrl.kt` (`FormatURL.swift`): URL rules for the format filter. Tests in `app/src/test`.
+- `SitePage.kt` (`WebPage.swift`): one web view, its state, the bars' scroll behavior and the cross-fade between pages.
+- `DekuApp.kt`, `Sheets.kt` (`ContentView.swift`, `ListControlsView.swift`): Compose UI.
+- `ListControls.kt`, `GameFly.kt`, `AdBlock.kt`, `AppState.kt`.
+- `assets/scripts/*.js`: the iOS page scripts, copied by `python3 tools/sync_scripts.py` (don't edit them here; change
+  them on iOS and run the tool). `SiteScripts.kt` gives them `window.webkit.messageHandlers` through a bridge.
+- `res/drawable/deku_logo.xml`: the logo, from the iOS `DekuLogo.imageset/logo.svg`.
 
 ## Differences from iOS
 
-- Bars are solid; the page sits below them instead of scrolling under a translucent bar.
-- The store button shows only its icon until a store is chosen.
-- `assets/viewport.js` lays pages out at least 402 CSS px wide (iPhone width) and scales them to fit, so
-  narrow phones (e.g. 360 dp) don't look zoomed in compared with iOS.
-- `docs/ic_launcher_foreground.svg` is the icon foreground (same DD artwork, smaller for the adaptive icon mask).
+- The bars are a translucent color rather than iOS glass.
+- Android's Back goes back a page; in a sheet it closes the sheet (the sheet's arrow goes back to the list).
+- GameFly links open in whatever handles gamefly.com links (the browser if nothing else).
+- The page ends above the floating bars through CSS padding (`--deku-bottom`) instead of a scroll view inset.
