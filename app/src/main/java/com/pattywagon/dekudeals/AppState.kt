@@ -14,6 +14,7 @@ class AppState(private val context: Context) {
     val plan = GameFlyPlan(context)
     val gameFly = GameFlyCache(plan)
     val searchHistory = SearchHistory(context)
+    val profilePicture = ProfilePicture(context)
 
     private val pages = mutableMapOf<SiteTab, SitePage>()
 

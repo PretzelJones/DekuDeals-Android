@@ -88,6 +88,10 @@ class SitePage(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.settings.javaScriptEnabled = true
+        // The view is locked like an app's: no pinch or double-tap zoom.
+        web.settings.setSupportZoom(false)
+        web.settings.builtInZoomControls = false
+        FormatUrl.restore(context.getSharedPreferences("settings", Context.MODE_PRIVATE).getStringSet("formatListPaths", emptySet()).orEmpty().toSet())
         web.settings.domStorageEnabled = true
         web.settings.setSupportMultipleWindows(false)
         // Until the site paints, show the app's own background instead of white.
@@ -131,12 +135,12 @@ class SitePage(
     private var touchEnded = 0L
     private var lastOffset = 0f
     private var travel = 0f
-    private var pendingTarget: Float? = null
-    private var settleTask: Runnable? = null
+    /** Until when bars brought back by hand mid-page stay full size while the page scrolls. */
+    private var heldUntil = 0L
 
     /**
-     * Shrinks the bars when the page is scrolled down by hand a short way and grows them when it is scrolled up, after a
-     * short pause. The top and the end of the page always show them in full.
+     * Shrinks the bars as soon as the page is scrolled by hand (either way) and keeps them small until the scroll reaches
+     * the top or the end of the page, which grow them back to full size.
      */
     private fun scrolled() {
         val y = web.scrollY / density
@@ -147,26 +151,23 @@ class SitePage(
         if (y < 40 || y > end - 40) { travel = 0f; settle(0f); return }
         // A jump of many points is the page being moved (a new page, the bars changing size), not a finger.
         if (!byUser || delta == 0f || abs(delta) >= 60) return
-        if ((delta > 0) != (travel > 0)) { travel = 0f; pendingTarget = null; settleTask?.let(main::removeCallbacks) }
-        travel += delta
-        val target = when { travel > 40 -> 1f; travel < -40 -> 0f; else -> return }
-        // The bars wait a moment before they move: a scroll that turns back in the meantime leaves them as they are.
-        if (target == barProgress || target == pendingTarget) return
-        pendingTarget = target
-        settleTask?.let(main::removeCallbacks)
-        settleTask = Runnable { pendingTarget = null; settle(target) }.also { main.postDelayed(it, 350) }
+        travel += abs(delta)
+        // A few points of travel first, so a tap's jitter doesn't shrink them; bars brought back by hand stay a moment.
+        if (travel > 12 && SystemClock.uptimeMillis() >= heldUntil) settle(1f)
     }
 
     private fun settle(target: Float) {
-        settleTask?.let(main::removeCallbacks)
-        pendingTarget = null
+        if (target == 0f) travel = 0f
         if (barProgress == target) return
         barSettling = true
         barProgress = target
     }
 
     /** Brings the bars back to full size. */
-    fun showBars() = settle(0f)
+    fun showBars() {
+        heldUntil = SystemClock.uptimeMillis() + 1000
+        settle(0f)
+    }
 
     // Room for the bars
 
@@ -234,9 +235,14 @@ class SitePage(
         val pages = controls.pages
         changePaging(if (page != null && pages != null && pages > 1 && page >= 1) page to pages else null)
         val path = path()
+        if (controls.takesFormat && FormatUrl.learn(path)) {
+            context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putStringSet("formatListPaths", FormatUrl.learned).apply()
+        }
+        mergeChoices()
         for (facet in controls.facets) {
+            val order = facetOrder.getOrPut(path) { mutableListOf() }
+            if (facet.title !in order) order.add(facet.title)
             if (facet.form >= 0 || facet.items.isEmpty()) continue
-            if (facetCache["$path|${facet.title}"] == null) facetOrder.getOrPut(path) { mutableListOf() }.add(facet.title)
             facetCache["$path|${facet.title}"] = facet
         }
     }
@@ -254,25 +260,19 @@ class SitePage(
             val path = path()
             val rows = mutableListOf<Pair<ListControls.Facet, ListControls.Chip?>>()
             val seen = mutableSetOf<String>()
+            val hidden = hiddenFacets
             for (title in facetOrder[path].orEmpty()) {
+                if (title in hidden) continue
                 val chip = controls.chips.firstOrNull { it.label == title }
                 val cached = facetCache["$path|$title"]
                 val present = controls.facets.firstOrNull { it.title == title }
                 if (chip != null && cached != null) { rows.add(cached to chip); seen.add(title) }
                 else if (present != null) { rows.add(present to null); seen.add(title) }
+                // In use without the site showing it (or a choice for it): still offered, so it can be changed.
+                else if (cached != null) { rows.add(cached to null); seen.add(title) }
             }
-            for (facet in controls.facets) if (facet.title !in seen) rows.add(facet to null)
-            // After Platform (and the sheet's Format): Genre, Critic score, then Price.
-            var anchor = rows.indexOfFirst { it.first.title == "Platform" }
-            for (title in listOf("Genre", "Critic score", "Price")) {
-                val index = rows.indexOfFirst { it.first.title == title }
-                if (index < 0) continue
-                val row = rows.removeAt(index)
-                if (index < anchor) anchor -= 1
-                anchor += 1
-                rows.add(anchor, row)
-            }
-            return rows
+            for (facet in controls.facets) if (facet.title !in seen && facet.title !in hidden) rows.add(facet to null)
+            return FilterOrder.arranged(rows) { it.first.title }
         }
 
     /** Opens another page of the list on screen. */
@@ -285,6 +285,49 @@ class SitePage(
     fun setFilter(key: String, value: String) {
         val current = web.url ?: return
         replace(FormatUrl.settingItem(current, key, value))
+    }
+
+    /** Choices made together on a list, by filter: the site's own filter has the first, and the others' lists are merged in. */
+    private var chosenSets by mutableStateOf<Map<String, Pair<String, List<String>>>>(emptyMap())
+
+    /** The values chosen for a filter on the list on screen, in the site's order. */
+    fun values(key: String): List<String> {
+        val current = url ?: return emptyList()
+        val first = FormatUrl.value(key, current) ?: return emptyList()
+        val set = chosenSets[key]
+        return if (set != null && set.first == Uri.parse(current).path && set.second.firstOrNull() == first) set.second else listOf(first)
+    }
+
+    val platforms: List<String> get() = values(PLATFORM_KEY)
+
+    /** Chooses several values for a filter at once (none clears it). */
+    fun setValues(values: List<String>, key: String) {
+        val current = web.url ?: return
+        chosenSets = if (values.size > 1) chosenSets + (key to ((Uri.parse(current).path ?: "") to values)) else chosenSets - key
+        replace(if (values.isEmpty()) FormatUrl.removingItem(current, key) else FormatUrl.settingItem(current, key, values[0]))
+    }
+
+    /** The Store filter has no place on a store's own sales (unless several stores are chosen there). */
+    val hiddenFacets: Set<String>
+        get() = if (controls?.storeSale == true && values(STORE_KEY).size <= 1) setOf("Store") else emptySet()
+
+    /** The choices in use that the filter sheet shows. */
+    val chips: List<ListControls.Chip>
+        get() { val hidden = hiddenFacets; return controls?.chips.orEmpty().filter { it.label !in hidden } }
+
+    /** Merges the lists of the other chosen combinations (platforms × stores) into the page, if there are any. */
+    private fun mergeChoices() {
+        var variants: List<Map<String, String>> = listOf(emptyMap())
+        for (key in listOf(PLATFORM_KEY, STORE_KEY)) {
+            val chosen = values(key)
+            if (chosen.size <= 1) continue
+            variants = variants.flatMap { v -> chosen.map { v + (key to it) } }
+        }
+        val firsts = listOf(PLATFORM_KEY, STORE_KEY).mapNotNull { key -> values(key).firstOrNull()?.let { key to it } }.toMap()
+        val extra = variants.filter { v -> v.isNotEmpty() && !v.all { firsts[it.key] == it.value } }
+        if (extra.isEmpty()) return
+        val json = JSONArray(extra.map { v -> org.json.JSONObject(v.toSortedMap() as Map<*, *>) })
+        web.evaluateJavascript("window.dekuMerge && window.dekuMerge($json)", null)
     }
 
     /** A link from the sort or filter sheets. The filter sheet stays open for the next change; the sort sheet closes. */
@@ -440,12 +483,11 @@ class SitePage(
         waitingForControls = true
         problem = null
         rowMissing = false
-        settleTask?.let(main::removeCallbacks)
-        pendingTarget = null
         barSettling = false
         barProgress = 0f
         lastOffset = 0f
         travel = 0f
+        heldUntil = 0L
         fitUnderBars()
         // The choice follows a format chosen on a list by the site itself. A game's page keeps the format it was opened with.
         if (FormatUrl.isList(address)) FormatUrl.format(address)?.let { if (it != app.format) app.format = it }
@@ -557,3 +599,8 @@ class SitePage(
         }
     }
 }
+
+const val PLATFORM_KEY = "filter[platform]"
+const val STORE_KEY = "filter[store]"
+/** The groups that take several choices at once, and their filters. */
+val MULTI_KEYS = mapOf("Platform" to PLATFORM_KEY, "Store" to STORE_KEY)

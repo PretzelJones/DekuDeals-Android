@@ -9,6 +9,10 @@ data class ListControls(
     val sorts: List<Choice>,
     val chips: List<Chip>,
     val facets: List<Facet>,
+    /** The page takes the app's format. */
+    val takesFormat: Boolean,
+    /** A store's own sales (see SitePage.hiddenFacets). */
+    val storeSale: Boolean = false,
     /** The other layout (list or grid) to switch to. */
     val layout: Choice?,
     /** The page shown and the number of pages (0 when the list has no page links). */
@@ -35,6 +39,8 @@ data class ListControls(
                         form = f.optInt("form", -1),
                     )
                 },
+                takesFormat = o.optBoolean("takesFormat", false),
+                storeSale = o.optBoolean("storeSale", false),
                 layout = o.optJSONObject("layout")?.let(::choice),
                 page = if (o.isNull("page")) null else o.optInt("page"),
                 pages = if (o.isNull("pages")) null else o.optInt("pages"),

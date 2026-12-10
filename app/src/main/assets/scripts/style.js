@@ -1,6 +1,6 @@
 (function () {
   var style = document.createElement('style');
-  style.textContent = '.nav-area .navbar-1,.nav-area .navbar-15,.nav-area .navbar-2,.ad-unit,[data-nudge-for],body > footer,[id^="google_ads_iframe"],ins.adsbygoogle,.search-header > .ml-auto,.search-left,.mobile-search-form{display:none !important}html{padding-top:var(--deku-top,0px) !important}.browse-cards.view-grid .img-wrapper{aspect-ratio:7/10 !important;background:none !important;padding:0 !important;box-shadow:none !important;border:0 !important}.browse-cards.view-grid .img-wrapper img{width:100% !important;height:100% !important;object-fit:contain !important}';
+  style.textContent = '.nav-area .navbar-1,.nav-area .navbar-15,.nav-area .navbar-2,.ad-unit,[data-nudge-for],body > footer,[id^="google_ads_iframe"],ins.adsbygoogle,.search-header > .ml-auto,.search-left,.mobile-search-form{display:none !important}html{padding-top:var(--deku-top,0px) !important}.modal{top:var(--deku-top,0px) !important;bottom:var(--deku-bottom,0px) !important;height:auto !important}.browse-cards.view-grid .img-wrapper{aspect-ratio:7/10 !important;background:none !important;padding:0 !important;box-shadow:none !important;border:0 !important}.browse-cards.view-grid .img-wrapper img{width:100% !important;height:100% !important;object-fit:contain !important}';
   (document.head || document.documentElement).appendChild(style);
   // The app shows the new page once the site has built it (or enough of it) and drawn something (and again for a page
   // restored by going back).

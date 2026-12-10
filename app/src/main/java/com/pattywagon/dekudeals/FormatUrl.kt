@@ -28,17 +28,37 @@ object FormatUrl {
     const val LIST_PARAMETER = "filter[format]"
     const val ITEM_PARAMETER = "format"
 
-    /** Pages whose lists take `filter[format]`. Search is left out on purpose: like the official app, it shows every format. */
-    private val listPaths = setOf("/games", "/wishlist", "/hottest", "/recent-drops")
+    /** Pages whose lists take `filter[format]`. Search included. */
+    private val listPaths get() = allFormatsPaths + "/wishlist" + "/search"
 
-    /** Lists that show every format's games (the wishlist is the user's own list and needs no switch). */
-    private val allFormatsPaths = setOf("/games", "/hottest", "/recent-drops")
+    /**
+     * Lists that show every format's games (the wishlist is the user's own list and needs no switch): the Browse lists,
+     * which all share the same filters on the site.
+     */
+    private val allFormatsPaths = setOf(
+        "/games", "/hottest", "/recent-drops", "/bang-for-your-buck", "/ending-soon", "/most-wanted", "/upcoming-releases",
+        "/recently-released", "/top-rated", "/highest-rated", "/staff-picks", "/deepest-discounts", "/newest-listings",
+        "/switch-2-upgrades", "/dlc",
+    )
     private const val ALL_FORMATS = "include[all_formats]"
     private const val ALL_PLATFORMS = "include[all_platforms]"
 
     private fun path(url: String): String = try { URI(url).rawPath ?: "" } catch (e: Exception) { "" }
 
-    fun isList(url: String) = path(url) in listPaths
+    /** Other lists found to take the format (Recommended for you, ...), remembered between launches by the caller. */
+    var learned: Set<String> = emptySet()
+        private set
+
+    fun restore(paths: Set<String>) { learned = paths }
+
+    /** Notes that a page takes the format; true if it is new.  */
+    fun learn(path: String): Boolean {
+        if (path == "/" || path.startsWith("/search") || path.startsWith("/items/") || path in listPaths || path in learned) return false
+        learned = learned + path
+        return true
+    }
+
+    fun isList(url: String) = path(url).let { it in listPaths || it in learned }
 
     /** A game's own page, `/items/<slug>`. */
     fun isItem(url: String): Boolean {
@@ -90,6 +110,9 @@ object FormatUrl {
         return withQuery(url, items)
     }
 
+    /** The URL without one query item (and without `page`). */
+    fun removingItem(url: String, key: String): String = withQuery(url, rawItems(url).filter { name(it) != key && name(it) != "page" })
+
     fun withoutQuery(url: String) = withQuery(url, emptyList())
 
     // Query helpers
@@ -120,5 +143,23 @@ object FormatUrl {
         val fragment = url.substringAfter("#", "").let { if (it.isEmpty()) "" else "#$it" }
         val base = url.substringBefore("#").substringBefore("?")
         return if (items.isEmpty()) base + fragment else base + "?" + items.joinToString("&") + fragment
+    }
+}
+
+/** The order the filter sheet shows the groups in (port of FilterOrder in FormatURL.swift). */
+object FilterOrder {
+    /** Platform, (the sheet's Format), Critic score, Store, Price, Genre, then the rest as the site has them. */
+    fun <T> arranged(items: List<T>, title: (T) -> String): List<T> {
+        val rows = items.toMutableList()
+        var anchor = rows.indexOfFirst { title(it) == "Platform" }
+        for (name in listOf("Critic score", "Store", "Price", "Genre")) {
+            val index = rows.indexOfFirst { title(it) == name }
+            if (index < 0) continue
+            val row = rows.removeAt(index)
+            if (index < anchor) anchor -= 1
+            anchor += 1
+            rows.add(anchor, row)
+        }
+        return rows
     }
 }

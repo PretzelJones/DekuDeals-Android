@@ -1,5 +1,15 @@
 package com.pattywagon.dekudeals
 
+import androidx.compose.foundation.layout.width
+
+import androidx.compose.ui.layout.ContentScale
+
+import androidx.activity.result.contract.ActivityResultContracts
+
+import androidx.activity.result.PickVisualMediaRequest
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -205,13 +215,8 @@ private fun TopBar(app: AppState, page: SitePage, home: () -> Unit, account: () 
         Box(Modifier.fillMaxWidth().height(rowHeight).padding(horizontal = 12.dp)) {
             Image(painterResource(R.drawable.deku_logo), contentDescription = "Deku Deals home",
                 modifier = Modifier.align(Alignment.Center).height(logo).clickable(onClick = home))
-            val url = page.url
-            // The pill is only on lists without their own row of controls (whose Filters offer the format).
-            if (url != null && FormatUrl.isList(url) && page.rowMissing) {
-                FormatPill(app, Modifier.align(Alignment.CenterStart))
-            }
             Box(Modifier.align(Alignment.CenterEnd).size(44.dp).clickable(onClick = account), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.AccountCircle, contentDescription = "Account", tint = Theme.blue, modifier = Modifier.size(icon))
+                ProfileIcon(app, if (compact) 22.dp else 30.dp)
             }
         }
         // The Search tab's search page and results have the app's search field (not on pages opened from them).
@@ -307,23 +312,6 @@ private fun SearchHistoryList(page: SitePage, history: SearchHistory, topInset: 
     }
 }
 
-/** The current format, as a small button that opens the three choices. */
-@Composable
-private fun FormatPill(app: AppState, modifier: Modifier) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(Modifier.clip(CircleShape).background(Theme.blue).clickable { open = true }.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(app.format.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            Format.entries.forEach { format ->
-                DropdownMenuItem(text = { Text(format.title) }, onClick = { app.format = format; open = false })
-            }
-        }
-    }
-}
 
 /** A list's Sort, Filters and layout buttons, under the logo in the same bar. Each opens its sheet. */
 @Composable
@@ -334,8 +322,8 @@ private fun ControlsRow(page: SitePage, controls: ListControls) {
         if (controls.sorts.isNotEmpty()) {
             Pill("Sort: ${controls.sortTitle}", chevron = true, modifier = Modifier.weight(1f)) { page.panel = ControlPanel.SORT }
         }
-        if (controls.chips.isNotEmpty() || controls.facets.isNotEmpty() || format != null) {
-            val count = controls.chips.size + if (format?.inUse == true) 1 else 0
+        if (page.chips.isNotEmpty() || controls.facets.isNotEmpty() || format != null) {
+            val count = page.chips.size + if (format?.inUse == true) 1 else 0
             Pill(if (count == 0) "Filters" else "Filters · $count", on = count > 0) { page.panel = ControlPanel.FILTERS }
         }
         controls.layout?.let { layout ->
@@ -518,6 +506,8 @@ private fun AccountSheet(app: AppState, navBar: Dp, close: () -> Unit) {
                     }
                 }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    ProfilePictureRow(app)
+                    Spacer(Modifier.height(10.dp))
                     Setting("GameFly", "Show rent and buy options on game pages", gameFly) { gameFly = it; app.plan.enabled = it }
                     if (gameFly) {
                         Spacer(Modifier.height(8.dp))
@@ -542,3 +532,33 @@ private fun Setting(title: String, detail: String, on: Boolean, change: (Boolean
     }
 }
 
+
+/** The profile picture in a circle, or the generic account symbol when there is none. */
+@Composable
+private fun ProfileIcon(app: AppState, size: Dp) {
+    val image = app.profilePicture.image
+    if (image != null) {
+        Image(image, contentDescription = "Account", contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size).clip(CircleShape).border(1.5.dp, Theme.blue, CircleShape))
+    } else {
+        Icon(Icons.Filled.AccountCircle, contentDescription = "Account", tint = Theme.blue, modifier = Modifier.size(size))
+    }
+}
+
+/** The account sheet's row for choosing (or removing) the profile picture with the photo picker. */
+@Composable
+private fun ProfilePictureRow(app: AppState) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) app.profilePicture.set(uri)
+    }
+    val has = app.profilePicture.image != null
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        ProfileIcon(app, 44.dp)
+        Spacer(Modifier.width(12.dp))
+        Text("Profile picture", fontSize = 17.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+            Text(if (has) "Change" else "Choose", color = Theme.blue)
+        }
+        if (has) TextButton(onClick = { app.profilePicture.remove() }) { Text("Remove", color = Color(0xFFE5484D)) }
+    }
+}

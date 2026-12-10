@@ -6,3 +6,5 @@ pc start
 alsoAvailable end
 controls end
 gameFly end
+backdrop end
+storeFocus end

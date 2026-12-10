@@ -35,6 +35,14 @@ object SiteScripts {
           var style = document.createElement('style');
           style.textContent = 'html{padding-bottom:var(--deku-bottom,0px) !important}';
           (document.head || document.documentElement).appendChild(style);
+          // Locked at the page's width, like an app: no zoom.
+          var lock = function () {
+            var m = document.querySelector('meta[name=viewport]');
+            if (!m) { m = document.createElement('meta'); m.name = 'viewport'; (document.head || document.documentElement).appendChild(m); }
+            m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+          };
+          lock();
+          document.addEventListener('DOMContentLoaded', lock);
           // The room for the bars, at once (the app sets it again once the page is in).
           try {
             var room = JSON.parse(DekuBridge.insets());

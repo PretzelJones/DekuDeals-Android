@@ -143,14 +143,17 @@ fun FiltersSheet(page: SitePage, app: AppState) {
         // The sheet keeps its height as it moves between the list and a group's choices.
         LazyColumn(Modifier.fillMaxHeight(0.9f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             if (shown == null) {
-                val chips = page.controls?.chips.orEmpty()
+                val chips = page.chips
                 val chosen = format?.takeIf { it.inUse }
                 if (chips.isNotEmpty() || chosen != null) {
                     item { GroupHeader("In use") }
                     item {
                         val inUse = mutableListOf<Pair<String, () -> Unit>>()
                         if (chosen != null) inUse.add("Format: ${chosen.title}" to { app.format = Format.ALL })
-                        chips.forEach { chip -> inUse.add("${chip.label}: ${chip.value}" to { page.go(chip.href) }) }
+                        chips.forEach { chip ->
+                            val value = chosenTitles(page, chip.label) ?: chip.value
+                            inUse.add("${chip.label}: $value" to { page.go(chip.href) })
+                        }
                         Rows(inUse.size + 1) { i ->
                             if (i < inUse.size) {
                                 ChoiceRow(inUse[i].first, trailing = {
@@ -172,7 +175,8 @@ fun FiltersSheet(page: SitePage, app: AppState) {
                     }
                     rows.forEachIndexed { index, (facet, current) ->
                         if (index == formatAt) entries.add(formatRow)
-                        entries.add { ChoiceRow(facet.title, chevron = true, detail = current?.value) { path = facet.title } }
+                        val detail = chosenTitles(page, facet.title) ?: current?.value
+                        entries.add { ChoiceRow(facet.title, chevron = true, detail = detail) { path = facet.title } }
                     }
                     if (formatAt == rows.size) entries.add(formatRow)
                     fieldFacets.filter { facet -> rows.none { it.first.title == facet.title } }.forEach { facet ->
@@ -185,6 +189,22 @@ fun FiltersSheet(page: SitePage, app: AppState) {
                     val options = listOf(Format.DIGITAL, Format.PHYSICAL)
                     Rows(options.size) { i ->
                         ChoiceRow(options[i].title, checked = format == options[i]) { app.format = options[i]; path = null }
+                    }
+                }
+            } else if (MULTI_KEYS[shown] != null && page.facetRows.firstOrNull { it.first.title == shown }?.first?.items?.any { it.key == MULTI_KEYS[shown] } == true) {
+                // Several platforms (or stores) can be chosen at once; the sheet stays on the list while they are.
+                val key = MULTI_KEYS.getValue(shown)
+                val items = page.facetRows.first { it.first.title == shown }.first.items.filter { it.key == key }
+                val chosen = page.values(key)
+                val values = items.mapNotNull { it.value }
+                item {
+                    Rows(items.size) { i ->
+                        val item = items[i]
+                        val on = item.value in chosen
+                        ChoiceRow(item.title, checked = on) {
+                            val value = item.value ?: return@ChoiceRow
+                            page.setValues(values.filter { if (it == value) !on else it in chosen }, key)
+                        }
                     }
                 }
             } else {
@@ -236,4 +256,13 @@ private fun FieldRows(page: SitePage, facet: ListControls.Facet, applied: () -> 
             }
         }
     }
+}
+
+/** The names chosen in a group that takes several (Platform, Store), when there is the group to name them from. */
+private fun chosenTitles(page: SitePage, title: String): String? {
+    val key = MULTI_KEYS[title] ?: return null
+    val facet = page.facetRows.firstOrNull { it.first.title == title }?.first ?: return null
+    val chosen = page.values(key).toSet()
+    val titles = facet.items.filter { it.key == key && it.value in chosen }.map { it.title }
+    return if (titles.isEmpty()) null else titles.joinToString(", ")
 }

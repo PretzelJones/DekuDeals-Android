@@ -40,13 +40,25 @@ class FormatUrlTest {
             FormatUrl.redirect(url("/hottest?include%5Ball_platforms%5D=true&$formats"), Format.ALL))
     }
 
-    @Test fun searchShowsEveryFormat() {
-        assertNull(FormatUrl.redirect(url("/search?q=the+quarry"), Format.PHYSICAL))
-        assertEquals(url("/search?q=x"), FormatUrl.setting(Format.PHYSICAL, url("/search?q=x")))
+    @Test fun searchTakesTheFormat() {
+        assertEquals(url("/search?q=x&filter%5Bformat%5D=physical"), FormatUrl.setting(Format.PHYSICAL, url("/search?q=x")))
+        assertEquals(Format.ALL, FormatUrl.format(url("/search?q=x")))
     }
 
     @Test fun settingAFilterReplacesItAndDropsThePage() {
         assertEquals(url("/games?sort=hottest&filter%5Btype%5D=bundle"),
             FormatUrl.settingItem(url("/games?sort=hottest&filter%5Btype%5D=game&page=2"), "filter[type]", "bundle"))
+    }
+
+    @Test fun everyBrowseListTakesTheFormat() {
+        assertEquals(Format.PHYSICAL, FormatUrl.format(url("/top-rated?filter%5Bformat%5D=physical")))
+        assertEquals(Format.ALL, FormatUrl.format(url("/dlc")))
+    }
+
+    @Test fun filtersAreArrangedInTheSameOrder() {
+        val site = listOf("Type", "Platform", "Store", "Discount", "Price", "Demo", "Multiplayer", "Genre", "Community rating",
+            "Critic score", "Language", "ESRB Rating", "Exclude")
+        assertEquals(listOf("Type", "Platform", "Critic score", "Store", "Price", "Genre", "Discount", "Demo", "Multiplayer",
+            "Community rating", "Language", "ESRB Rating", "Exclude"), FilterOrder.arranged(site) { it })
     }
 }
