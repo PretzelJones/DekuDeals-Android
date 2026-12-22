@@ -112,3 +112,8 @@ python3 tools/sync_scripts.py
 ```
 
 If it's somewhere else, give the path to its `Sources` folder: `python3 tools/sync_scripts.py <path>`.
+
+## License
+
+The code is available under the [MIT License](LICENSE). The Deku Deals name and logo belong to their owner and aren't
+covered by it.
