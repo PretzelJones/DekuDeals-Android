@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Copies the page scripts from the iOS web app (~/Projects/iOS/DekuDealsWeb/Sources) into app/src/main/assets/scripts.
+"""Copies the page scripts from the iOS app (DekuDeals-iOS) into app/src/main/assets/scripts.
 
 Each WKUserScript becomes <name>.js plus a line in scripts/index.txt saying when it runs ("start" or "end").
-Run it after changing a script on iOS:  python3 tools/sync_scripts.py
+Run it after changing a script on iOS:  python3 tools/sync_scripts.py [path to DekuDeals-iOS/Sources]
+Without a path it looks for DekuDeals-iOS next to this repository.
 """
 import os
 import re
 import sys
 
-IOS = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/Projects/iOS/DekuDealsWeb/Sources")
+IOS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "DekuDeals-iOS", "Sources")
 OUT = os.path.join(os.path.dirname(__file__), "..", "app", "src", "main", "assets", "scripts")
 
 
