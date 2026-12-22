@@ -78,10 +78,12 @@ your settings and search history stay on your device. Besides Deku Deals, it con
 - **Microsoft's public game catalog**, to download the list of Game Pass games about once a day (only while the Game
   Pass setting is on). Games are matched on your device.
 
+The Deku Deals site still uses its own analytics, as it does in any browser.
+
 ## Good to know
 
 - The app depends on how dekudeals.com is built, so a change to the site can break a feature until the app is updated.
-- Prices and catalog matches are for the United States.
+- Game Pass labels are based on the United States catalog.
 - Game Pass and GameFly games are matched by title, so a game listed under a different name may not get a label.
 
 ## For developers
