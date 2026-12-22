@@ -114,12 +114,12 @@ fun SortSheet(page: SitePage) {
 
 /** All / Digital / Physical, from the site's own format button. */
 @Composable
-fun FormatSheet(page: SitePage, app: AppState) {
+fun FormatSheet(page: SitePage) {
     Sheet(page, "Format") {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             Rows(Format.entries.size) { i ->
                 val format = Format.entries[i]
-                ChoiceRow(format.title, checked = app.format == format) { app.format = format; page.panel = null }
+                ChoiceRow(format.title, checked = FormatUrl.format(page.url) == format) { page.choose(format); page.panel = null }
             }
         }
     }
@@ -133,11 +133,11 @@ private const val FORMAT_ROW = "app.format"
  * rating) is one row. The sheet stays open while filters change, until it is swiped away or Done is tapped.
  */
 @Composable
-fun FiltersSheet(page: SitePage, app: AppState) {
+fun FiltersSheet(page: SitePage) {
     var path by remember { mutableStateOf<String?>(null) }
     val shown = path
     val format = FormatUrl.format(page.url)
-    val fieldFacets = page.controls?.facets.orEmpty().filter { it.form >= 0 }
+    val fieldFacets = page.fieldFacets
     Sheet(page, if (shown == null) "Filters" else if (shown == FORMAT_ROW) "Format" else shown, full = true,
         back = if (shown == null) null else ({ path = null })) {
         // The sheet keeps its height as it moves between the list and a group's choices.
@@ -149,7 +149,7 @@ fun FiltersSheet(page: SitePage, app: AppState) {
                     item { GroupHeader("In use") }
                     item {
                         val inUse = mutableListOf<Pair<String, () -> Unit>>()
-                        if (chosen != null) inUse.add("Format: ${chosen.title}" to { app.format = Format.ALL })
+                        if (chosen != null) inUse.add("Format: ${chosen.title}" to { page.choose(Format.ALL) })
                         chips.forEach { chip ->
                             val value = chosenTitles(page, chip.label) ?: chip.value
                             inUse.add("${chip.label}: $value" to { page.go(chip.href) })
@@ -188,7 +188,7 @@ fun FiltersSheet(page: SitePage, app: AppState) {
                 item {
                     val options = listOf(Format.DIGITAL, Format.PHYSICAL)
                     Rows(options.size) { i ->
-                        ChoiceRow(options[i].title, checked = format == options[i]) { app.format = options[i]; path = null }
+                        ChoiceRow(options[i].title, checked = format == options[i]) { page.choose(options[i]); path = null }
                     }
                 }
             } else if (MULTI_KEYS[shown] != null && page.facetRows.firstOrNull { it.first.title == shown }?.first?.items?.any { it.key == MULTI_KEYS[shown] } == true) {
@@ -214,7 +214,7 @@ fun FiltersSheet(page: SitePage, app: AppState) {
                     val (facet, current) = row
                     item {
                         val any = if (current != null) 1 else 0
-                        Rows(facet.items.size + any) { i ->
+                        if (facet.items.size + any > 0) Rows(facet.items.size + any) { i ->
                             if (i < any) {
                                 ChoiceRow("Any") { page.go(current!!.href); path = null }
                             } else {
@@ -222,7 +222,7 @@ fun FiltersSheet(page: SitePage, app: AppState) {
                                 ChoiceRow(item.title, checked = current?.value == item.title) {
                                     val key = item.key
                                     val value = item.value
-                                    if (key != null && value != null) page.setFilter(key, value) else page.go(item.href)
+                                    if (key != null && value != null) page.setFilter(key, value, fields?.fields.orEmpty().map { it.name }) else page.go(item.href)
                                     path = null
                                 }
                             }
@@ -230,8 +230,15 @@ fun FiltersSheet(page: SitePage, app: AppState) {
                     }
                 }
                 if (fields != null) {
-                    if (row != null) item { GroupHeader("Custom") } else item { Box(Modifier.height(8.dp)) }
+                    if (row != null && row.first.items.isNotEmpty()) item { GroupHeader("Custom") } else item { Box(Modifier.height(8.dp)) }
                     item { FieldRows(page, fields) { path = null } }
+                }
+                if (row == null && fields == null) item {
+                    Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Nothing to choose here", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Text("This list no longer has choices for $shown.", fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
             }
         }
@@ -241,7 +248,7 @@ fun FiltersSheet(page: SitePage, app: AppState) {
 /** A facet's typed values (price range, minimum rating) and its Apply button. */
 @Composable
 private fun FieldRows(page: SitePage, facet: ListControls.Facet, applied: () -> Unit) {
-    val values = remember(facet.title) { mutableStateMapOf<String, String>() }
+    val values = remember(facet.title) { mutableStateMapOf<String, String>().apply { putAll(page.fieldValues(facet)) } }
     Group {
         Column(Modifier.padding(16.dp)) {
             facet.fields.forEach { field ->
@@ -251,7 +258,7 @@ private fun FieldRows(page: SitePage, facet: ListControls.Facet, applied: () -> 
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
             }
             val empty = values.values.all { it.isBlank() }
-            TextButton(onClick = { page.applyForm(facet.form, values.toMap()); applied() }, enabled = !empty) {
+            TextButton(onClick = { page.setFields(facet, values.toMap()); applied() }, enabled = !empty) {
                 Text("Apply", color = if (empty) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f) else Theme.blue, fontSize = 17.sp)
             }
         }

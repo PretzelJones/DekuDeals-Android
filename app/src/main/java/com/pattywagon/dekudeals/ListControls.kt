@@ -18,6 +18,8 @@ data class ListControls(
     /** The page shown and the number of pages (0 when the list has no page links). */
     val page: Int?,
     val pages: Int?,
+    /** The list (merged from several) may have more pages than that. */
+    val atLeast: Boolean = false,
 ) {
     data class Choice(val title: String, val href: String, val active: Boolean = false, val key: String? = null, val value: String? = null)
     data class Chip(val label: String, val value: String, val href: String)
@@ -44,6 +46,7 @@ data class ListControls(
                 layout = o.optJSONObject("layout")?.let(::choice),
                 page = if (o.isNull("page")) null else o.optInt("page"),
                 pages = if (o.isNull("pages")) null else o.optInt("pages"),
+                atLeast = o.optBoolean("atLeast", false),
             )
         } catch (e: Exception) {
             null

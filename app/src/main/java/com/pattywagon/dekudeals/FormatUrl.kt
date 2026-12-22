@@ -95,6 +95,19 @@ object FormatUrl {
         return if (out == url) null else out
     }
 
+    /** The address to open for a link: one that names a format keeps it (the store deals are digital), the others get the chosen one. */
+    fun opening(url: String, chosen: Format): String = redirect(url, chosen) ?: url
+
+    /** The same list with no filters: what was searched for, the sort and the layout stay. [keeping] names filters to leave. */
+    fun clearingFilters(url: String, keeping: Set<String> = emptySet()): String = withQuery(url, rawItems(url).filter { item ->
+        val name = name(item)
+        name in keeping || name == ALL_FORMATS ||
+            (name != "page" && listOf("filter[", "include[", "exclude[").none { name.startsWith(it) })
+    })
+
+    /** An address from one of the site's links, with their bare brackets escaped. */
+    fun link(href: String): String = encode(href)
+
     /** The same list with every format's games included and only the account's platforms. */
     private fun includingAllFormats(url: String): String {
         val before = rawItems(url)
@@ -104,16 +117,16 @@ object FormatUrl {
     }
 
     /** The URL with one query item set, replacing any with that name, and without `page` unless it is the one set. */
-    fun settingItem(url: String, key: String, value: String): String {
-        val items = rawItems(url).filter { name(it) != key && name(it) != "page" }.toMutableList()
-        items.add(encode(key) + "=" + java.net.URLEncoder.encode(value, "UTF-8"))
-        return withQuery(url, items)
+    fun settingItem(url: String, key: String, value: String): String = settingItems(url, setOf(key), listOf(key to value))
+
+    /** The URL without the query items named in [removing] (and without `page`), and with [adding]. */
+    fun settingItems(url: String, removing: Set<String>, adding: List<Pair<String, String>>): String {
+        val items = rawItems(url).filter { name(it) !in removing && name(it) != "page" }
+        return withQuery(url, items + adding.map { (key, value) -> encode(key) + "=" + java.net.URLEncoder.encode(value, "UTF-8") })
     }
 
     /** The URL without one query item (and without `page`). */
     fun removingItem(url: String, key: String): String = withQuery(url, rawItems(url).filter { name(it) != key && name(it) != "page" })
-
-    fun withoutQuery(url: String) = withQuery(url, emptyList())
 
     // Query helpers
 

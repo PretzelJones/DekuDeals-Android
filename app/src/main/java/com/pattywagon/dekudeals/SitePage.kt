@@ -3,6 +3,7 @@ package com.pattywagon.dekudeals
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -29,6 +30,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,6 +47,8 @@ class SitePage(
     /** False for a page with no floating bars over it (the account sheet's). */
     private val floatingBars: Boolean = true,
 ) {
+    /** The All / Digital / Physical choice made in this tab; lists opened in it start with it. All on every launch. */
+    private var chosenFormat = Format.ALL
     /** The page on screen. */
     var url by mutableStateOf<String?>(null); private set
     var progress by mutableFloatStateOf(0f); private set
@@ -58,6 +62,9 @@ class SitePage(
     var rowMissing by mutableStateOf(false); private set
     /** The list's page and page count, while the page on screen is a list with more than one page. */
     var paging by mutableStateOf<Pair<Int, Int>?>(null); private set
+    /** Whether the list may have more pages than [paging] says, and whether its last page is being looked for. */
+    var morePages by mutableStateOf(false); private set
+    var countingPages by mutableStateOf(false); private set
     /** How far the bars have shrunk to give the page room: 0 is full size, 1 is small. It follows the scroll. */
     var barProgress by mutableFloatStateOf(0f); private set
     /** True while the bars glide to rest (so that change is animated, and a new page's reset isn't). */
@@ -65,8 +72,8 @@ class SitePage(
     val compact: Boolean get() = barProgress > 0.5f
     /** The Search tab's page, which has the app's own search field in the top bar. */
     var showsSearchBar = false
-    /** Bumped when the Search tab is tapped, to put the cursor in the search field. */
-    var searchRequest by mutableIntStateOf(0)
+    /** Set when the Search tab is tapped, to put the cursor in the search field once it is on screen. */
+    var wantsCursor by mutableStateOf(false)
     /** Whether the search field has the cursor, and what is typed in it (the recent searches follow it). */
     var searchFocused by mutableStateOf(false)
     var searchDraft by mutableStateOf("")
@@ -94,10 +101,12 @@ class SitePage(
         FormatUrl.restore(context.getSharedPreferences("settings", Context.MODE_PRIVATE).getStringSet("formatListPaths", emptySet()).orEmpty().toSet())
         web.settings.domStorageEnabled = true
         web.settings.setSupportMultipleWindows(false)
-        // Until the site paints, show the app's own background instead of white.
+        // Until the site paints, show the site's background color instead of white.
         web.setBackgroundColor(Color.TRANSPARENT)
+        val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        view.setBackgroundColor(Theme.page(night).toArgb())
         web.addJavascriptInterface(Bridge(), "DekuBridge")
-        scriptsInstalled = SiteScripts.install(context, web)
+        scriptsInstalled = SiteScripts.install(context, web, app.subscriptions)
         web.webViewClient = Client()
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress / 100f }
@@ -126,7 +135,7 @@ class SitePage(
     fun start() {
         if (started) return
         started = true
-        web.loadUrl(FormatUrl.setting(app.format, root))
+        web.loadUrl(FormatUrl.setting(chosenFormat, root))
     }
 
     // Bars
@@ -172,14 +181,26 @@ class SitePage(
     // Room for the bars
 
     @Volatile private var insets = JSONObject().put("top", 0).put("bottom", 0).toString()
+    private var sentInsets = ""
     private var topBarBottom = 0f
+    /** Where the page starts: the bottom edge of the top bar at full size. */
+    private var pageTop = 0f
+    private val settlePageTop = Runnable {
+        if (barProgress == 0f && abs(pageTop - topBarBottom) > 0.5f) { pageTop = topBarBottom; fitUnderBars() }
+    }
     private var bottomSafe = 0f
 
     /** The page runs under the top bar, whose bottom edge is [dp] from the top of the web view. */
     fun setTopInset(dp: Float) {
         if (abs(topBarBottom - dp) <= 0.5f) return
         topBarBottom = dp
+        if (pageTop == 0f) pageTop = dp
         fitUnderBars()
+        // The page's own room is for the full-size bar and stays put while the bar shrinks and grows: changing it lays out
+        // the whole page again, which left blank areas in a fast scroll and moved the page about at its end. It changes
+        // only when the full-size bar does (list controls come or go), once.
+        main.removeCallbacks(settlePageTop)
+        main.postDelayed(settlePageTop, 120)
     }
 
     /** The system navigation bar's height. */
@@ -191,13 +212,14 @@ class SitePage(
 
     /** The page starts below the top bar and ends above the floating bars (the tab bar, and the page selector on a list with pages). */
     private fun fitUnderBars() {
-        val top = topBarBottom.roundToInt()
+        val top = pageTop.roundToInt()
         val bars = if (!floatingBars) 0 else 4 + 64 + 12 + if (paging == null) 0 else 60
         val bottom = (bottomSafe + bars).roundToInt()
         insets = JSONObject().put("top", top).put("bottom", bottom).toString()
+        if (insets == sentInsets) return
+        sentInsets = insets
         web.evaluateJavascript(
-            "document.documentElement.style.setProperty('--deku-top','${top}px');" +
-                "document.documentElement.style.setProperty('--deku-bottom','${bottom}px')", null)
+            "(function(r){if(!r)return;r.style.setProperty('--deku-top','${top}px');r.style.setProperty('--deku-bottom','${bottom}px')})(document.documentElement)", null)
         val start = (top * density).roundToInt()
         refresh.setProgressViewOffset(false, start, start + (64 * density).roundToInt())
     }
@@ -205,11 +227,11 @@ class SitePage(
     // Filters
 
     /**
-     * Shows the page in the chosen format, if it takes one and isn't already in it. The new address replaces the
-     * current history entry, so the format acts as a filter.
+     * Chooses a format for this tab and shows the list on screen in it. The new address replaces the current history
+     * entry, so the format acts as a filter.
      */
-    fun apply(format: Format) {
-        cleared?.let { cleared = null; replace(it); return }
+    fun choose(format: Format) {
+        chosenFormat = format
         val current = web.url ?: return
         val shown = FormatUrl.format(current) ?: return
         if (!FormatUrl.isList(current) || shown == format) return
@@ -224,6 +246,8 @@ class SitePage(
 
     /** Every group of choices seen on a list (by page and title), in the order seen, so the sheet can offer a group in use again. */
     private val facetCache = mutableMapOf<String, ListControls.Facet>()
+    /** The same for groups of typed values (price range, minimum score), so values in use can be changed. */
+    private val fieldCache = mutableMapOf<String, ListControls.Facet>()
     private val facetOrder = mutableMapOf<String, MutableList<String>>()
 
     private fun path(): String = web.url?.let { Uri.parse(it).path } ?: ""
@@ -231,9 +255,13 @@ class SitePage(
     private fun receiveControls(controls: ListControls) {
         this.controls = controls
         controlsSent = true
+        // Pages of a list swapped in place change the address without a navigation.
+        if (!waitingForControls) shownUrl = web.url
         val page = controls.page
         val pages = controls.pages
         changePaging(if (page != null && pages != null && pages > 1 && page >= 1) page to pages else null)
+        morePages = controls.atLeast
+        countingPages = false
         val path = path()
         if (controls.takesFormat && FormatUrl.learn(path)) {
             context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putStringSet("formatListPaths", FormatUrl.learned).apply()
@@ -242,8 +270,8 @@ class SitePage(
         for (facet in controls.facets) {
             val order = facetOrder.getOrPut(path) { mutableListOf() }
             if (facet.title !in order) order.add(facet.title)
-            if (facet.form >= 0 || facet.items.isEmpty()) continue
-            facetCache["$path|${facet.title}"] = facet
+            if (facet.form >= 0) fieldCache["$path|${facet.title}"] = facet
+            else if (facet.items.isNotEmpty()) facetCache["$path|${facet.title}"] = facet
         }
     }
 
@@ -252,6 +280,16 @@ class SitePage(
         paging = value
         fitUnderBars()
     }
+
+    /** The groups with typed values: those on the page, and those in use (which the site leaves out). */
+    val fieldFacets: List<ListControls.Facet>
+        get() {
+            val controls = controls ?: return emptyList()
+            val path = path()
+            val present = controls.facets.filter { it.form >= 0 }
+            val used = controls.chips.mapNotNull { fieldCache["$path|${it.label}"] }
+            return present + used.filter { facet -> present.none { it.title == facet.title } }
+        }
 
     /** The groups of choices to offer: those on the page, and those with a choice already in use. */
     val facetRows: List<Pair<ListControls.Facet, ListControls.Chip?>>
@@ -266,7 +304,8 @@ class SitePage(
                 val chip = controls.chips.firstOrNull { it.label == title }
                 val cached = facetCache["$path|$title"]
                 val present = controls.facets.firstOrNull { it.title == title }
-                if (chip != null && cached != null) { rows.add(cached to chip); seen.add(title) }
+                val inUse = cached ?: fieldCache["$path|$title"]
+                if (chip != null && inUse != null) { rows.add(inUse to chip); seen.add(title) }
                 else if (present != null) { rows.add(present to null); seen.add(title) }
                 // In use without the site showing it (or a choice for it): still offered, so it can be changed.
                 else if (cached != null) { rows.add(cached to null); seen.add(title) }
@@ -275,16 +314,24 @@ class SitePage(
             return FilterOrder.arranged(rows) { it.first.title }
         }
 
-    /** Opens another page of the list on screen. */
-    fun goToPage(number: Int) {
-        val current = web.url ?: return
-        load(FormatUrl.settingItem(current, "page", number.toString()))
+    /** Looks for the last page of a list merged from several (the controls are sent again once it is found). */
+    fun countPages() {
+        countingPages = true
+        web.evaluateJavascript("window.dekuCountPages && window.dekuCountPages()", null)
     }
 
-    /** Sets one filter to a value, replacing whatever it was before. */
-    fun setFilter(key: String, value: String) {
+    /** Opens another page of the list on screen: at once if the page has it already (see `dekuGoTo`), else by loading it. */
+    fun goToPage(number: Int) {
         val current = web.url ?: return
-        replace(FormatUrl.settingItem(current, key, value))
+        web.evaluateJavascript("!!(window.dekuGoTo && window.dekuGoTo($number))") { shown ->
+            if (shown != "true") load(FormatUrl.settingItem(current, "page", number.toString()))
+        }
+    }
+
+    /** Sets one filter to a value, replacing whatever it was before (and the typed values of the same group, [fields]). */
+    fun setFilter(key: String, value: String, fields: List<String> = emptyList()) {
+        val current = web.url ?: return
+        replace(FormatUrl.settingItems(current, fields.toSet() + key, listOf(key to value)))
     }
 
     /** Choices made together on a list, by filter: the site's own filter has the first, and the others' lists are merged in. */
@@ -303,13 +350,27 @@ class SitePage(
     /** Chooses several values for a filter at once (none clears it). */
     fun setValues(values: List<String>, key: String) {
         val current = web.url ?: return
-        chosenSets = if (values.size > 1) chosenSets + (key to ((Uri.parse(current).path ?: "") to values)) else chosenSets - key
+        val path = Uri.parse(current).path ?: ""
+        if (key == STORE_KEY) pickedStore = values.firstOrNull()?.let { path to it }
+        chosenSets = if (values.size > 1) chosenSets + (key to (path to values)) else chosenSets - key
         replace(if (values.isEmpty()) FormatUrl.removingItem(current, key) else FormatUrl.settingItem(current, key, values[0]))
     }
 
-    /** The Store filter has no place on a store's own sales (unless several stores are chosen there). */
+    /** The store last picked in the filter sheet, and the list it was picked on. */
+    private var pickedStore by mutableStateOf<Pair<String, String>?>(null)
+
+    /**
+     * The Store filter has no place on a store's own sales, unless the store was picked in the filter sheet (it must
+     * then stay there to be changed or removed) or several are.
+     */
     val hiddenFacets: Set<String>
-        get() = if (controls?.storeSale == true && values(STORE_KEY).size <= 1) setOf("Store") else emptySet()
+        get() {
+            val stores = values(STORE_KEY)
+            if (controls?.storeSale != true || stores.size > 1) return emptySet()
+            val picked = pickedStore
+            if (picked != null && picked.first == url?.let { Uri.parse(it).path } && listOf(picked.second) == stores) return emptySet()
+            return setOf("Store")
+        }
 
     /** The choices in use that the filter sheet shows. */
     val chips: List<ListControls.Chip>
@@ -333,24 +394,31 @@ class SitePage(
     /** A link from the sort or filter sheets. The filter sheet stays open for the next change; the sort sheet closes. */
     fun go(href: String, closing: Boolean = false) {
         if (closing) panel = null
-        replace(href)
+        replace(FormatUrl.link(href))
     }
 
-    /** Typed values for a field facet (price range, minimum rating), sent as the site's own form would. */
-    fun applyForm(index: Int, values: Map<String, String>) {
-        prepareCover()
-        web.evaluateJavascript("window.dekuApplyForm && window.dekuApplyForm($index, ${JSONObject(values as Map<*, *>)})", null)
+    /** Typed values for a group (price range, minimum rating), in place of whatever the group was set to. */
+    fun setFields(facet: ListControls.Facet, values: Map<String, String>) {
+        val current = web.url ?: return
+        val names = facet.fields.map { it.name }
+        val choices = facetCache["${path()}|${facet.title}"]?.items.orEmpty().mapNotNull { it.key }
+        val typed = names.mapNotNull { name -> values[name]?.trim()?.takeIf { it.isNotEmpty() }?.let { name to it } }
+        replace(FormatUrl.settingItems(current, (names + choices).toSet(), typed))
     }
 
-    /** The bare list to load once the format, cleared with the other filters, goes back to All. */
-    private var cleared: String? = null
+    /** The typed values in use for a group, from the list's address. */
+    fun fieldValues(facet: ListControls.Facet): Map<String, String> {
+        val current = url ?: return emptyMap()
+        return facet.fields.mapNotNull { field -> FormatUrl.value(field.name, current)?.let { field.name to it } }.toMap()
+    }
 
-    /** The same list with no filters. */
+    /** The same list (and search) with no filters. A store's own sales stay with that store. */
     fun clearFilters() {
         val current = web.url ?: return
-        val bare = FormatUrl.withoutQuery(current)
-        // A format in use goes back to All with the rest; the change of format then loads the bare list.
-        if (app.format != Format.ALL) { cleared = bare; app.format = Format.ALL } else replace(bare)
+        val keeping = if ("Store" in hiddenFacets) setOf(STORE_KEY) else emptySet()
+        chosenFormat = Format.ALL
+        chosenSets = emptyMap()
+        replace(FormatUrl.clearingFilters(current, keeping))
     }
 
     // Loading
@@ -366,7 +434,7 @@ class SitePage(
             openingCommitted = false
             main.postDelayed({ if (opening === then) finishOpening() }, 8000)
         }
-        load(FormatUrl.setting(app.format, target))
+        load(FormatUrl.opening(target, chosenFormat))
     }
 
     private fun finishOpening() {
@@ -398,11 +466,11 @@ class SitePage(
         }
 
     /** Back to the first page. */
-    fun goToRoot() = load(FormatUrl.setting(app.format, root))
+    fun goToRoot() = load(FormatUrl.setting(chosenFormat, root))
 
     fun reload() {
         problem = null
-        if (web.url == null) web.loadUrl(FormatUrl.setting(app.format, root)) else web.reload()
+        if (web.url == null) web.loadUrl(FormatUrl.setting(chosenFormat, root)) else web.reload()
     }
 
     fun goBack() { if (web.canGoBack()) web.goBack() }
@@ -450,7 +518,7 @@ class SitePage(
         covered = false
         main.removeCallbacks(dropLater)
         // When the top bar's row of list controls changes, the page moves to make room; that happens under the picture.
-        val settle = if ((controls != null) != coveredHadControls) 300L else 0L
+        val settle = if ((controls != null) != coveredHadControls) 450L else 0L
         cover.animate().alpha(0f).setStartDelay(settle).setDuration(250).withEndAction {
             if (!covered) { cover.visibility = View.GONE; cover.setImageDrawable(null) }
         }.start()
@@ -480,6 +548,7 @@ class SitePage(
         main.removeCallbacks(revealLater)
         main.postDelayed(revealLater, 3000)
         controlsSent = false
+        countingPages = false
         waitingForControls = true
         problem = null
         rowMissing = false
@@ -488,9 +557,9 @@ class SitePage(
         lastOffset = 0f
         travel = 0f
         heldUntil = 0L
+        // The new page has no insets yet.
+        sentInsets = ""
         fitUnderBars()
-        // The choice follows a format chosen on a list by the site itself. A game's page keeps the format it was opened with.
-        if (FormatUrl.isList(address)) FormatUrl.format(address)?.let { if (it != app.format) app.format = it }
     }
 
     private inner class Client : WebViewClient() {
@@ -517,7 +586,7 @@ class SitePage(
             val address = target.toString()
             // A list with no format of its own gets the chosen one; a game's page gets the format of the page it was
             // opened from (All from a page without one).
-            val inherited = if (FormatUrl.isItem(address)) FormatUrl.format(shownUrl) ?: Format.ALL else app.format
+            val inherited = if (FormatUrl.isItem(address)) FormatUrl.format(shownUrl) ?: Format.ALL else chosenFormat
             FormatUrl.redirect(address, inherited)?.let { replacement ->
                 prepareCover()
                 view.loadUrl(replacement)
@@ -535,7 +604,10 @@ class SitePage(
         override fun onPageFinished(view: WebView, address: String) {
             loading = false
             canGoBack = view.canGoBack()
-            if (!scriptsInstalled) view.evaluateJavascript(SiteScripts.source(context), null)
+            if (!scriptsInstalled) view.evaluateJavascript(SiteScripts.source(context, app.subscriptions), null)
+            // Once more, in case the page wasn't there yet when they were sent.
+            sentInsets = ""
+            fitUnderBars()
             reveal()
             pageBuilt()
             view.evaluateJavascript("window.dekuSendControls && window.dekuSendControls()", null)
@@ -584,6 +656,13 @@ class SitePage(
             "menu" -> SiteMenu.parse(body)?.let { app.menu = it }
             "listControls" -> ListControls.parse(body)?.let(::receiveControls)
             "listPanel" -> panel = ControlPanel.entries.firstOrNull { it.name.equals(body, ignoreCase = true) }
+            "gamepass" -> {
+                val titles = try { JSONArray(body).let { a -> (0 until a.length()).map { a.optString(it) } } } catch (e: Exception) { return }
+                thread {
+                    val found = JSONObject(app.gamePass.labels(titles) as Map<*, *>)
+                    main.post { web.evaluateJavascript("window.dekuGamePass && window.dekuGamePass(${JSONArray(titles)}, $found)", null) }
+                }
+            }
             "gamefly" -> {
                 val ask = try { JSONObject(body) } catch (e: Exception) { return }
                 val title = ask.optString("title")

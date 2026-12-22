@@ -55,6 +55,29 @@ class FormatUrlTest {
         assertEquals(Format.ALL, FormatUrl.format(url("/dlc")))
     }
 
+    @Test fun linksThatNameAFormatKeepIt() {
+        val deals = url("/games?filter%5Bstore%5D=playstation_us&filter%5Bformat%5D=digital")
+        for (chosen in Format.entries) assertEquals(Format.DIGITAL, FormatUrl.format(FormatUrl.opening(deals, chosen)))
+        assertEquals(Format.PHYSICAL, FormatUrl.format(FormatUrl.opening(url("/games"), Format.PHYSICAL)))
+    }
+
+    @Test fun clearingFiltersKeepsTheSearchSortAndLayout() {
+        assertEquals(url("/search?q=mario%20kart&sort=price&view=list"), FormatUrl.clearingFilters(
+            url("/search?q=mario%20kart&filter%5Bstore%5D=amazon&filter%5Bprice_range%5D%5Bmin%5D=5&exclude%5Bspam%5D=true&sort=price&view=list&page=3")))
+        assertEquals(url("/games?filter%5Bstore%5D=eshop"),
+            FormatUrl.clearingFilters(url("/games?filter%5Bstore%5D=eshop&filter%5Bgenre%5D=Action"), setOf("filter[store]")))
+    }
+
+    @Test fun siteLinksAreNotEscapedTwice() {
+        assertEquals(url("/search?q=pok%C3%A9mon&filter%5Bstore%5D=amazon&sort=price"),
+            FormatUrl.link(url("/search?q=pok%C3%A9mon&filter[store]=amazon&sort=price")))
+    }
+
+    @Test fun typedValuesReplaceTheGroupsChoice() {
+        assertEquals(url("/games?sort=price&filter%5Bprice_range%5D%5Bmin%5D=5"), FormatUrl.settingItems(
+            url("/games?filter%5Bprice%5D=low&sort=price&page=2"), setOf("filter[price]", "filter[price_range][min]"), listOf("filter[price_range][min]" to "5")))
+    }
+
     @Test fun filtersAreArrangedInTheSameOrder() {
         val site = listOf("Type", "Platform", "Store", "Discount", "Price", "Demo", "Multiplayer", "Genre", "Community rating",
             "Critic score", "Language", "ESRB Rating", "Exclude")

@@ -55,5 +55,11 @@
     });
   };
   sweep();
-  new MutationObserver(sweep).observe(document.documentElement, { childList: true, subtree: true });
+  var pending = false;
+  var soon = function () {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(function () { pending = false; sweep(); });
+  };
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
 })();

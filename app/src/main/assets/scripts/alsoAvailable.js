@@ -15,5 +15,11 @@
     });
   }
   hide();
-  new MutationObserver(hide).observe(document.body, { childList: true, subtree: true });
+  var pending = false;
+  var soon = function () {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(function () { pending = false; hide(); });
+  };
+  new MutationObserver(soon).observe(document.body, { childList: true, subtree: true });
 })();

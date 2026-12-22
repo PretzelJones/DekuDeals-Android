@@ -20,7 +20,7 @@ object SiteScripts {
           };
           window.webkit = { messageHandlers: {
             ready: handler('ready'), menu: handler('menu'), listControls: handler('listControls'),
-            listPanel: handler('listPanel'), gamefly: handler('gamefly')
+            listPanel: handler('listPanel'), gamefly: handler('gamefly'), gamepass: handler('gamepass')
           } };
         })();
     """
@@ -54,8 +54,11 @@ object SiteScripts {
 
     private var cached: String? = null
 
-    /** Everything, as one script to run at document start. */
-    fun source(context: Context): String = cached ?: buildString {
+    /** Everything, as one script to run at document start, with the subscription switches as they are now. */
+    fun source(context: Context, subscriptions: Subscriptions): String = scripts(context)
+        .replace("gamePass: GAMEPASS,", "gamePass: ${subscriptions.gamePass},").replace("psPlus: PSPLUS }", "psPlus: ${subscriptions.psPlus} }")
+
+    private fun scripts(context: Context): String = cached ?: buildString {
         append(BRIDGE).append('\n').append(ANDROID).append('\n')
         val index = context.assets.open("scripts/index.txt").bufferedReader().use { it.readLines() }
         for (line in index) {
@@ -74,9 +77,9 @@ object SiteScripts {
     }.also { cached = it }
 
     /** Adds the scripts to run on every page of the site. False if this WebView can't; then call [source] after each load. */
-    fun install(context: Context, web: WebView): Boolean {
+    fun install(context: Context, web: WebView, subscriptions: Subscriptions): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
-        WebViewCompat.addDocumentStartJavaScript(web, source(context), setOf("https://www.dekudeals.com", "https://dekudeals.com"))
+        WebViewCompat.addDocumentStartJavaScript(web, source(context, subscriptions), setOf("https://www.dekudeals.com", "https://dekudeals.com"))
         return true
     }
 }

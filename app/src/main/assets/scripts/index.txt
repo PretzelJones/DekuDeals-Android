@@ -6,5 +6,7 @@ pc start
 alsoAvailable end
 controls end
 gameFly end
+subscription end
+chart start
 backdrop end
 storeFocus end

@@ -70,7 +70,12 @@
   };
   var start = function () {
     apply();
-    new MutationObserver(apply).observe(document.body, { childList: true, subtree: true });
+    var pending = false;
+    new MutationObserver(function () {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(function () { pending = false; apply(); });
+    }).observe(document.body, { childList: true, subtree: true });
   };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();

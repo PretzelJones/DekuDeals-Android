@@ -94,19 +94,6 @@
     return { title: rename(clean(head && head.textContent)), items: items, fields: fields, form: index };
   }).filter(function (f) { return f.title && f.title !== 'Format' && (f.items.length || f.fields.length); });
 
-  // A field facet's form, with the typed values, as the site would send it (keeping the other filters).
-  window.dekuApplyForm = function (index, values) {
-    var form = forms[index];
-    if (!form) return;
-    var params = new URLSearchParams();
-    Array.prototype.forEach.call(form.elements, function (el) {
-      if (!el.name || el.tagName === 'BUTTON' || el.type === 'submit') return;
-      var value = el.type === 'hidden' ? el.value : (values[el.name] || '');
-      if (value !== '') params.append(el.name, value);
-    });
-    location.replace(location.pathname + '?' + params.toString());
-  };
-
   // The row of Sort / Filters / Format / layout is drawn by the app in its top bar; this empty, hidden one
   // marks lists that have it.
   var row = document.getElementById('deku-controls');
@@ -118,7 +105,7 @@
   var other = views.filter(function (v) { return !v.active; })[0];
 
   // The page number and count, for the app's page selector (which replaces the site's own page links).
-  var current = 0, last = 0;
+  var current = 0, last = 0, atLeast = false;
   var pager = document.querySelector('.pagination_controls');
   if (pager) {
     var activeItem = pager.querySelector('.page-item.active');
@@ -136,6 +123,7 @@
   // the cards show (name, price, discount) are merged in order; the others take each list's games in turn, best
   // first. A game in more than one of the lists shows once.
   window.dekuMerge = function (variants) {
+    merging = true;
     var holder = function (root) { return root.querySelector('.browse-cards .row') || root.querySelector('.browse-cards'); };
     var list = holder(document);
     var tag = JSON.stringify(variants);
@@ -179,11 +167,38 @@
     // A list asked for in the background gets only a "next" link, with no count of pages (and the site can't be
     // framed), so the last page is found by trying page numbers: doubling until a page is empty, then halving
     // the gap. Once per list, remembered for its other pages.
+    var remembered = function (href) {
+      var u = new URL(href);
+      u.searchParams.delete('page');
+      return 'deku-pages:' + u.href;
+    };
+    var knownPages = function (href) {
+      try { return parseInt(sessionStorage.getItem(remembered(href)), 10) || 0; } catch (e) { return 0; }
+    };
+    // The page selector shows the pages known so far ("Page 1 of 97+"); the lists' last pages are looked for only
+    // when its menu asks, since that takes a dozen or more requests.
+    var countLater = function (hrefs) {
+      var unknown = hrefs.filter(function (href) {
+        var n = knownPages(href);
+        if (n > last) last = n;
+        return !n;
+      });
+      atLeast = unknown.length > 0;
+      window.dekuCountPages = function () {
+        window.dekuCountPages = null;
+        Promise.all(unknown.map(countPages)).then(function (counts) {
+          counts.forEach(function (n) { if (n > last) last = n; });
+          atLeast = counts.some(function (n) { return !n; });
+          if (atLeast) window.dekuCountPages = function () { countLater(hrefs); window.dekuCountPages(); };
+          window.dekuSendControls();
+        });
+      };
+    };
     var countPages = function (href) {
       var base = new URL(href);
       base.searchParams.delete('page');
-      var remembered = 'deku-pages:' + base.href;
-      try { var known = parseInt(sessionStorage.getItem(remembered), 10); if (known) return Promise.resolve(known); } catch (e) {}
+      var known = knownPages(href);
+      if (known) return Promise.resolve(known);
       var has = function (n) {
         var u = new URL(base.href);
         u.searchParams.set('page', String(n));
@@ -198,10 +213,148 @@
         return has(mid).then(function (ok) { return ok ? narrow(mid, hi) : narrow(lo, mid); });
       };
       return grow(1, 2).then(function (n) {
-        try { sessionStorage.setItem(remembered, String(n)); } catch (e) {}
+        try { sessionStorage.setItem(remembered(href), String(n)); } catch (e) {}
         return n;
       }).catch(function () { return 0; });
     };
+    // Puts the merged games on the page; a page with no list of its own gets its frame from another list's page.
+    var place = function (merged, sourceDoc) {
+    if (!list) {
+      if (!sourceDoc) return false;
+      // The other list's frame, emptied, where the site's "No items matched" message is.
+      var frame = document.importNode(sourceDoc.querySelector('.browse-cards'), true);
+      list = holder(frame);
+      while (list.firstChild) list.removeChild(list.firstChild);
+      var empty = all(document, 'body *').filter(function (el) {
+        return !el.children.length && /^\s*No items matched/i.test(el.textContent);
+      })[0];
+      var anchor = empty || document.getElementById('deku-controls');
+      if (!anchor) return false;
+      anchor.insertAdjacentElement('afterend', frame);
+      if (empty) empty.style.display = 'none';
+      list.dataset.dekuMerged = tag;
+      // The site leaves out its sort menu too (and so does every list asked for in the background): the one
+      // remembered from this list's other pages, set on this page's address.
+      if (!sorts.length) {
+        try {
+          var saved = JSON.parse(sessionStorage.getItem('deku-sorts:' + location.pathname) || '[]');
+          var chosen = new URL(location.href).searchParams.get('sort');
+          sorts = saved.map(function (o) {
+            var u = new URL(location.href);
+            u.searchParams.set('sort', o.value);
+            u.searchParams.delete('page');
+            return { title: o.title, href: u.href, active: chosen ? o.value === chosen : !!o.active };
+          });
+          var on = sorts.filter(function (o) { return o.active; })[0];
+          if (on) sortTitle = on.title;
+        } catch (e) {}
+      }
+    }
+    while (list.firstChild) list.removeChild(list.firstChild);
+    merged.forEach(function (c) { list.appendChild(document.importNode(c, true)); });
+    return true;
+    };
+    var idOf = function (c) {
+      var a = c.querySelector("a[href*='/items/']");
+      return a ? new URL(a.getAttribute('href'), location.href).pathname : null;
+    };
+    // Sorts the cards show run in one order through every page: the lists are read side by side, always taking the
+    // next game in order, 36 to a page. Where each page ended is remembered, so the next one carries on from there
+    // and only a few pages are asked for. A page far past the ones seen would take too many, so it is null here
+    // and gets the simple merge below.
+    var inOrder = function () {
+      var size = 36, furthest = 10;
+      var here = new URL(location.href), base = new URL(location.href);
+      var number = parseInt(here.searchParams.get('page'), 10) || 1;
+      base.searchParams.delete('page');
+      var store = 'deku-order:' + base.href + '|' + tag, saved = { ends: {}, ids: {} };
+      if (number > 1) try { saved = JSON.parse(sessionStorage.getItem(store)) || saved; } catch (e) {}
+      var from = number - 1;
+      while (from > 0 && !saved.ends[from]) from--;
+      if (number - from > furthest) return Promise.resolve(null);
+      var seen = {}, sourceDoc = null, up = saved.up === undefined ? null : saved.up;
+      for (var n = 1; n <= from; n++) saved.ids[n].forEach(function (id) { seen[id] = true; });
+      var streams = [{}].concat(variants).map(function (variant, i) {
+        return { variant: variant, own: i === 0, page: from ? saved.ends[from][i] : 1, cards: null, at: 0, done: false };
+      });
+      var load = function (s) {
+        if (s.own && s.page === number && mine.length) { s.cards = mine; s.last = false; return Promise.resolve(); }
+        var u = new URL(base.href);
+        Object.keys(s.variant).forEach(function (k) { u.searchParams.set(k, s.variant[k]); });
+        if (s.page > 1) u.searchParams.set('page', String(s.page));
+        return fetch(u.href, { credentials: 'include' }).then(function (r) {
+          // The site answers "not found" past the end of a list; anything else wrong is a failure.
+          if (r.status === 404) return null;
+          if (!r.ok) throw new Error('status ' + r.status);
+          return r.text();
+        }).then(function (html) {
+          var doc = html === null ? null : new DOMParser().parseFromString(html, 'text/html');
+          s.cards = doc ? cardsOf(doc).filter(idOf) : [];
+          s.last = s.cards.length < size;
+          if (s.cards.length && !sourceDoc) sourceDoc = doc;
+        });
+      };
+      // Moves a list on to its next game not shown yet, asking for its next page when this one is used up.
+      var ready = function (s) {
+        if (s.done) return Promise.resolve();
+        if (!s.cards) return load(s).then(function () { s.at = 0; return ready(s); });
+        while (s.at < s.cards.length && (!idOf(s.cards[s.at]) || seen[idOf(s.cards[s.at])])) s.at++;
+        if (s.at < s.cards.length) return Promise.resolve();
+        if (s.last || !s.cards.length) { s.done = true; return Promise.resolve(); }
+        s.page++;
+        s.cards = null;
+        return ready(s);
+      };
+      var allReady = function () { return Promise.all(streams.map(ready)); };
+      var before = function (x, y) {
+        if (x === null || y === null) return x !== null && y === null;
+        return x !== y && (x < y) === up;
+      };
+      var fill = function (out) {
+        return allReady().then(function () {
+          if (up === null) {
+            streams.forEach(function (s) {
+              if (up !== null || !s.cards || s.cards.length < 2) return;
+              var a = key(s.cards[0]), b = key(s.cards[s.cards.length - 1]);
+              if (a !== null && b !== null && a !== b) up = a < b;
+            });
+            if (up === null) up = sort === 'name' || sort === 'price';
+          }
+          // As many games as the pages in hand allow; then the used-up list gets its next page.
+          while (out.length < size) {
+            var best = null;
+            for (var i = 0; i < streams.length; i++) {
+              var s = streams[i];
+              if (s.done) continue;
+              while (s.at < s.cards.length && (!idOf(s.cards[s.at]) || seen[idOf(s.cards[s.at])])) s.at++;
+              if (s.at >= s.cards.length) return fill(out);
+              if (!best || before(key(s.cards[s.at]), key(best.cards[best.at]))) best = s;
+            }
+            if (!best) break;
+            seen[idOf(best.cards[best.at])] = true;
+            out.push(best.cards[best.at++]);
+          }
+          return out;
+        });
+      };
+      var page = from;
+      var next = function () {
+        return fill([]).then(function (out) {
+          page++;
+          return allReady().then(function () {
+            saved.ids[page] = out.map(idOf);
+            saved.ends[page] = streams.map(function (s) { return s.page; });
+            if (page < number) return next();
+            saved.up = up;
+            try { sessionStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
+            return { cards: out, doc: sourceDoc, more: streams.some(function (s) { return !s.done; }) };
+          });
+        });
+      };
+      return next();
+    };
+    // The simple merge: the same page of each list, put together.
+    var samePage = function () {
     Promise.all(variants.map(function (variant) {
       var u = new URL(location.href);
       Object.keys(variant).forEach(function (k) { u.searchParams.set(k, variant[k]); });
@@ -242,59 +395,95 @@
         if (shown[id]) return false;
         return (shown[id] = true);
       });
-      if (!list) {
-        var source = results.filter(function (r) { return r.cards.length; })[0];
-        if (!source) return;
-        // The other list's frame, emptied, where the site's "No items matched" message is.
-        var frame = document.importNode(source.doc.querySelector('.browse-cards'), true);
-        list = holder(frame);
-        while (list.firstChild) list.removeChild(list.firstChild);
-        var empty = all(document, 'body *').filter(function (el) {
-          return !el.children.length && /^\s*No items matched/i.test(el.textContent);
-        })[0];
-        var anchor = empty || document.getElementById('deku-controls');
-        if (!anchor) return;
-        anchor.insertAdjacentElement('afterend', frame);
-        if (empty) empty.style.display = 'none';
-        list.dataset.dekuMerged = tag;
-        // The site leaves out its sort menu too (and so does every list asked for in the background): the one
-        // remembered from this list's other pages, set on this page's address.
-        if (!sorts.length) {
-          try {
-            var saved = JSON.parse(sessionStorage.getItem('deku-sorts:' + location.pathname) || '[]');
-            var chosen = new URL(location.href).searchParams.get('sort');
-            sorts = saved.map(function (o) {
-              var u = new URL(location.href);
-              u.searchParams.set('sort', o.value);
-              u.searchParams.delete('page');
-              return { title: o.title, href: u.href, active: chosen ? o.value === chosen : !!o.active };
-            });
-            var on = sorts.filter(function (o) { return o.active; })[0];
-            if (on) sortTitle = on.title;
-          } catch (e) {}
-        }
-      }
-      while (list.firstChild) list.removeChild(list.firstChild);
-      merged.forEach(function (c) { list.appendChild(document.importNode(c, true)); });
+      if (!place(merged, (results.filter(function (r) { return r.cards.length; })[0] || {}).doc)) return;
       results.forEach(function (r) { if (r.pages > last) last = r.pages; });
       if (!current) current = parseInt(new URL(location.href).searchParams.get('page'), 10) || 1;
       if (last < current) last = current;
       // Until the counts are in, a list with more to come allows at least the next page.
       results.forEach(function (r) { if (r.next && last <= current) last = current + 1; });
+      countLater(results.filter(function (r) { return !r.pages && r.next; }).map(function (r) { return r.url; }));
       window.dekuSendControls();
-      Promise.all(results.filter(function (r) { return !r.pages && r.next; }).map(function (r) { return countPages(r.url); }))
-        .then(function (counts) {
-          var before = last;
-          counts.forEach(function (n) { if (n > last) last = n; });
-          if (last !== before) window.dekuSendControls();
-        });
     });
+    };
+    if (!key) { samePage(); return; }
+    inOrder().then(function (result) {
+      if (!result) { samePage(); return; }
+      if (!result.cards.length || !place(result.cards, result.doc)) return;
+      current = parseInt(new URL(location.href).searchParams.get('page'), 10) || 1;
+      // There are at least as many pages as the longest list has; the last one is known once every list is used up.
+      last = result.more ? Math.max(last, current + 1) : current;
+      atLeast = false;
+      if (result.more) countLater(variants.map(function (variant) {
+        var u = new URL(location.href);
+        Object.keys(variant).forEach(function (k) { u.searchParams.set(k, variant[k]); });
+        return u.href;
+      }));
+      window.dekuSendControls();
+    }).catch(function () { samePage(); });
   };
+
+  // The next page of a list is asked for a moment after this one shows, so going to it only swaps the games in this
+  // page (a request in the background gets the games but none of the list's controls, which stay as they are).
+  // Merged lists put their pages together themselves and load the usual way.
+  var merging = false, early = null, shownPages = {};
+  var games = function (root) { return root.querySelector('.browse-cards .row') || root.querySelector('.browse-cards'); };
+  var pageURL = function (n) {
+    var u = new URL(location.href);
+    u.searchParams.set('page', String(n));
+    return u.href;
+  };
+  var listOf = function (href) {
+    var u = new URL(href);
+    u.searchParams.delete('page');
+    u.hash = '';
+    return u.href;
+  };
+  var thisList = listOf(location.href);
+  var loadEarly = function () {
+    var n = current + 1;
+    if (merging || !current || n > last || !games(document) || (early && early.page === n)) return;
+    var asked = early = { page: n, cards: null, at: Date.now() };
+    fetch(pageURL(n), { credentials: 'include' }).then(function (r) {
+      if (!r.ok || r.redirected) throw new Error('status ' + r.status);
+      return r.text();
+    }).then(function (html) {
+      var found = games(new DOMParser().parseFromString(html, 'text/html'));
+      if (found && found.querySelector("a[href*='/items/']")) asked.cards = Array.prototype.slice.call(found.children);
+    }).catch(function () {});
+  };
+  var show = function (n, cards, top) {
+    var list = games(document);
+    shownPages[current] = { cards: Array.prototype.slice.call(list.children), top: shownPages[current] ? shownPages[current].top : 0 };
+    while (list.firstChild) list.removeChild(list.firstChild);
+    cards.forEach(function (c) { list.appendChild(document.adoptNode(c)); });
+    current = n;
+    window.scrollTo(0, top);
+    window.dekuSendControls();
+    setTimeout(loadEarly, 1000);
+  };
+  // Shows a page that is already here; false when it has to be loaded.
+  window.dekuGoTo = function (n) {
+    if (merging || !early || early.page !== n || !early.cards || Date.now() - early.at > 300000) return false;
+    var cards = early.cards;
+    shownPages[current] = { cards: [], top: window.scrollY };
+    history.pushState(null, '', pageURL(n));
+    show(n, cards, 0);
+    return true;
+  };
+  // Going back or forward between pages shown this way.
+  window.addEventListener('popstate', function () {
+    if (merging || listOf(location.href) !== thisList) return;
+    var n = parseInt(new URL(location.href).searchParams.get('page'), 10) || 1;
+    if (n === current) return;
+    var seen = shownPages[n];
+    if (seen) show(n, seen.cards, seen.top); else location.reload();
+  });
+  setTimeout(loadEarly, 1000);
 
   // Sent again whenever the app asks: a page restored by going back doesn't run this script a second time.
   window.dekuSendControls = function () {
     handlers.listControls.postMessage(JSON.stringify({ sortTitle: sortTitle, sorts: sorts, chips: chips, facets: facets, takesFormat: takesFormat, storeSale: storeSale,
-      page: current, pages: last, layout: other ? { title: other.title, href: other.href } : null }));
+      page: current, pages: last, atLeast: atLeast, layout: other ? { title: other.title, href: other.href } : null }));
   };
   window.dekuSendControls();
   // Going back to this page restores it as it was without running this script again: send the controls then too.

@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -115,7 +116,7 @@ import androidx.compose.ui.window.DialogProperties
 fun DekuApp(app: AppState) {
     var selection by rememberSaveable { mutableStateOf(SiteTab.HOME) }
     /** Tabs opened so far; a tab's web view is made (and its page loaded) the first time it is opened. */
-    val opened = remember { mutableStateListOf(SiteTab.HOME) }
+    val opened = remember { mutableStateListOf(selection) }
     /** The Browse tab shows its menu until a link in it is opened; tapping Browse again shows the menu. */
     var browseMenu by remember { mutableStateOf(true) }
     var showingAccount by remember { mutableStateOf(false) }
@@ -126,20 +127,16 @@ fun DekuApp(app: AppState) {
     /** Tapping the tab already shown goes back to its first page (Browse: back to its menu). */
     fun select(tab: SiteTab) {
         if (tab == SiteTab.BROWSE && (tab == selection || tab !in opened)) browseMenu = true
+        // The Search tab opens ready to type, except on results (or a game) left there: those just show again.
+        if (tab == SiteTab.SEARCH && (tab == selection || tab !in opened || app.page(tab).searchQuery == "")) app.page(tab).wantsCursor = true
         if (tab == selection && tab != SiteTab.BROWSE) app.page(tab).goToRoot()
-        // The Search tab opens ready to type.
-        if (tab == SiteTab.SEARCH) app.page(tab).searchRequest += 1
         if (tab !in opened) opened.add(tab)
         selection = tab
     }
 
     val page = app.page(selection)
-    // Picking All / Digital / Physical reloads the page on screen in that format at once; a tab follows the choice when shown.
-    var formatSeen by remember { mutableStateOf(app.format) }
-    LaunchedEffect(app.format) {
-        if (app.format != formatSeen) { formatSeen = app.format; app.page(selection).apply(app.format) }
-    }
-    LaunchedEffect(selection) { page.apply(app.format) }
+    // Also when switching to a tab whose bar is the same size (the bar then doesn't report its place again).
+    LaunchedEffect(page, topBarBottom) { if (topBarBottom > 0.dp) page.setTopInset(topBarBottom.value) }
     LaunchedEffect(navBar) { opened.forEach { app.page(it).setBottomSafe(navBar.value) } }
 
     val menuShowing = selection == SiteTab.BROWSE && browseMenu
@@ -173,13 +170,16 @@ fun DekuApp(app: AppState) {
                 topBarBottom = bottom
                 page.setTopInset(bottom.value)
             })
-        FloatingBars(page, selection, ::select, navBar, Modifier.align(Alignment.BottomStart))
+        // The bars make way for the keyboard.
+        AnimatedVisibility(WindowInsets.ime.getBottom(density) == 0, Modifier.align(Alignment.BottomStart), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+            FloatingBars(page, selection, ::select, navBar, Modifier)
+        }
     }
 
     when (page.panel) {
         ControlPanel.SORT -> SortSheet(page)
-        ControlPanel.FILTERS -> FiltersSheet(page, app)
-        ControlPanel.FORMAT -> FormatSheet(page, app)
+        ControlPanel.FILTERS -> FiltersSheet(page)
+        ControlPanel.FORMAT -> FormatSheet(page)
         null -> {}
     }
     if (showingAccount) AccountSheet(app, navBar) { showingAccount = false }
@@ -242,7 +242,13 @@ private fun SearchField(page: SitePage) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(page.url) { page.searchQuery?.let { query = it } }
-    LaunchedEffect(page.searchRequest) { if (page.searchRequest > 0) try { focus.requestFocus() } catch (e: Exception) {} }
+    // The cursor goes in if the tab was opened for it; a field just put on screen needs a moment first.
+    LaunchedEffect(page.wantsCursor) {
+        if (!page.wantsCursor) return@LaunchedEffect
+        kotlinx.coroutines.delay(150)
+        try { focus.requestFocus() } catch (e: Exception) {}
+        page.wantsCursor = false
+    }
     LaunchedEffect(query) { page.searchDraft = query }
     LaunchedEffect(page.searchPrefill) { if (page.searchPrefill > 0) { query = page.searchDraft; try { focus.requestFocus() } catch (e: Exception) {} } }
     // A search chosen from the recent ones puts the keyboard away.
@@ -330,7 +336,7 @@ private fun ControlsRow(page: SitePage, controls: ListControls) {
             val list = layout.title.lowercase().startsWith("list")
             Box(Modifier.size(width = 40.dp, height = 32.dp).clip(CircleShape)
                 .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), CircleShape)
-                .clickable { page.replace(layout.href) }, contentAlignment = Alignment.Center) {
+                .clickable { page.replace(FormatUrl.link(layout.href)) }, contentAlignment = Alignment.Center) {
                 Icon(if (list) Icons.AutoMirrored.Filled.List else Icons.Filled.GridView, contentDescription = layout.title, modifier = Modifier.size(18.dp))
             }
         }
@@ -382,8 +388,7 @@ private fun FloatingBars(page: SitePage, selection: SiteTab, select: (SiteTab) -
                         .then(if (p < 0.3f) Modifier.clickable { select(tab) } else Modifier),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         val color = if (on) Theme.blue else MaterialTheme.colorScheme.onSurface
-                        Icon(tab.icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
-                        Text(tab.title, fontSize = 11.sp, color = color, maxLines = 1)
+                        Icon(tab.icon, contentDescription = tab.title, tint = color, modifier = Modifier.size(29.dp))
                     }
                 }
             }
@@ -406,10 +411,15 @@ private fun PageSelector(page: SitePage, current: Int, last: Int) {
         Spacer(Modifier.weight(1f))
         Box {
             Row(Modifier.clip(CircleShape).clickable { open = true }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Page $current of $last", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (page.countingPages) "Finding the last page…" else "Page $current of $last${if (page.morePages) "+" else ""}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Icon(Icons.Filled.UnfoldMore, null, modifier = Modifier.size(16.dp))
             }
             DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 360.dp)) {
+                // First, so it is beside the finger and not past a long list of pages.
+                if (page.morePages && !page.countingPages) {
+                    DropdownMenuItem(text = { Text("Find the last page") }, onClick = { open = false; page.countPages() })
+                    HorizontalDivider(thickness = 0.5.dp)
+                }
                 for (number in 1..maxOf(last, 1)) {
                     DropdownMenuItem(text = { Text("Page $number", fontWeight = if (number == current) FontWeight.Bold else FontWeight.Normal) },
                         onClick = { open = false; page.goToPage(number) })
@@ -488,13 +498,15 @@ internal fun Group(content: @Composable () -> Unit) {
     }
 }
 
-/** The account pages over the current tab, with the GameFly settings, closed with Done or Back. */
+/** The account pages over the current tab, with the GameFly and subscription settings, closed with Done or Back. */
 @Composable
 private fun AccountSheet(app: AppState, navBar: Dp, close: () -> Unit) {
     val page = app.accountPage
     LaunchedEffect(Unit) { page.setBottomSafe(navBar.value); page.start() }
     var gameFly by remember { mutableStateOf(app.plan.enabled) }
     var budget by remember { mutableStateOf(app.plan.budget) }
+    var psPlus by remember { mutableStateOf(app.subscriptions.psPlus) }
+    var gamePass by remember { mutableStateOf(app.subscriptions.gamePass) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BackHandler { if (page.canGoBack) page.goBack() else close() }
         Surface(Modifier.fillMaxSize()) {
@@ -513,6 +525,14 @@ private fun AccountSheet(app: AppState, navBar: Dp, close: () -> Unit) {
                         Spacer(Modifier.height(8.dp))
                         Setting("Budget Playable only", "Only show games the Budget plan can rent", budget) { budget = it; app.plan.budget = it }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Setting("PlayStation Plus", "Label games included with it", psPlus) {
+                        psPlus = it; app.subscriptions.psPlus = it; app.subscriptionsChanged()
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Setting("Game Pass", "Label games with the lowest plan that has them", gamePass) {
+                        gamePass = it; app.subscriptions.gamePass = it; app.subscriptionsChanged()
+                    }
                 }
                 HorizontalDivider(thickness = 0.5.dp)
                 AndroidView(factory = { page.view }, modifier = Modifier.fillMaxWidth().weight(1f))
@@ -528,7 +548,7 @@ private fun Setting(title: String, detail: String, on: Boolean, change: (Boolean
             Text(title, fontSize = 17.sp)
             Text(detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         }
-        Switch(on, change, colors = SwitchDefaults.colors(checkedTrackColor = Theme.blue))
+        Switch(on, change, colors = SwitchDefaults.colors(checkedTrackColor = Theme.blue, checkedThumbColor = Color.White))
     }
 }
 

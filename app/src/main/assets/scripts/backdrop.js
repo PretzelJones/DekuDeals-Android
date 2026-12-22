@@ -4,6 +4,8 @@
     + '.deku-backdrop{position:absolute;inset:0;z-index:-1;background-size:cover;background-position:center;'
     + 'filter:blur(12px) saturate(1.1);transform:scale(1.25);pointer-events:none}';
   (document.head || document.documentElement).appendChild(style);
+  // Physical lists show the cases without a frame.
+  if (document.documentElement.classList.contains('deku-boxes')) return;
   var check = function (img) {
     var wrapper = img.closest('.img-wrapper');
     if (!wrapper || !img.naturalWidth || !img.naturalHeight) return;
