@@ -120,8 +120,8 @@
 
   // Several platforms, stores or genres at once (the site's filter takes one): the app passes the other combinations (each
   // a set of filter values), and the same page of each of their lists is brought in and merged with this one. Sorts
-  // the cards show (name, price, discount) are merged in order; the others take each list's games in turn, best
-  // first. A game in more than one of the lists shows once.
+  // the cards show (name, price, scores, dates) are merged by that; the others (hottest, most wanted) go by the site's own
+  // order without those filters, as far as it is worth asking for. A game in more than one of the lists shows once.
   window.dekuMerge = function (variants) {
     merging = true;
     var holder = function (root) { return root.querySelector('.browse-cards .row') || root.querySelector('.browse-cards'); };
@@ -145,8 +145,58 @@
       var m = /\$([\d,]+(?:\.\d+)?)/.exec(el.textContent);
       return m ? parseFloat(m[1].replace(/,/g, '')) : null;
     };
+    // What a card says besides its name, which can have numbers and years of its own.
+    var facts = function (c) {
+      var h = c.querySelector('h6');
+      return clean(h ? c.textContent.replace(h.textContent, ' ') : c.textContent);
+    };
+    // The two scores, the first deciding and the second settling ties; "tbd" comes after every score.
+    var scores = function (c) {
+      var m = /Metacritic:\s*(tbd|\d+)\s*(tbd|\d+\.\d+)?/i.exec(facts(c));
+      return m && { critic: parseFloat(m[1]) || 0, user: parseFloat(m[2]) || 0 };
+    };
+    var day = 86400000, now = Date.now();
     var key = {
-      name: function (c) { var h = c.querySelector('h6'); return h ? clean(h.textContent).toLowerCase() : null; },
+      // As the site orders names: punctuation counts as a space, and accents don't count.
+      name: function (c) {
+        var h = c.querySelector('h6');
+        return h ? h.textContent.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim() : null;
+      },
+      metacritic: function (c) { var s = scores(c); return s && s.critic * 100 + s.user; },
+      metacritic_user: function (c) { var s = scores(c); return s && s.user * 1000 + s.critic; },
+      // The site weighs the rating by its votes; this formula, fitted to its lists, comes close to its order.
+      community_rating: function (c) {
+        var m = /(\d\.\d)[^\d(]*\(([\d.,]+)(K?)\)/.exec(facts(c));
+        if (!m) return null;
+        var votes = parseFloat(m[2].replace(/,/g, '')) * (m[3] ? 1000 : 1);
+        return (25 * 3.8 + votes * m[1]) / (25 + votes);
+      },
+      // "1½ – 2 hours", "<1 hour": the shorter time, then the longer.
+      game_length: function (c) {
+        var m = /(<?[\d,]+½?)(?:\s*–\s*(<?[\d,]+½?))?\s*hours?/.exec(facts(c).replace(/Sale ends in\s+\S+\s+hours?/i, ' '));
+        if (!m) return null;
+        var hours = function (t) { return t.charAt(0) === '<' ? 0 : parseFloat(t.replace(/,/g, '')) + (/½/.test(t) ? 0.5 : 0); };
+        return hours(m[1]) * 10000 + hours(m[2] || m[1]);
+      },
+      // "Sale ends in 15 hours", "Sale ends January 4" (this year's, or next year's once it is well past).
+      ends_at: function (c) {
+        var text = facts(c), soon = /Sale ends in\s+(\d+)\s+(minute|hour|day)/i.exec(text);
+        if (soon) return now + soon[1] * { minute: 60000, hour: 3600000, day: day }[soon[2].toLowerCase()];
+        var m = /Sale ends\s+([A-Z][a-z]+ \d{1,2})(?:, (\d{4}))?/.exec(text);
+        if (!m) return null;
+        var year = new Date().getFullYear(), at = Date.parse(m[1] + ', ' + (m[2] || year));
+        if (!m[2] && at < now - 60 * day) at = Date.parse(m[1] + ', ' + (year + 1));
+        return isNaN(at) ? null : at;
+      },
+      // "May 13, 2027"; a month or a year alone counts as its end, as on the site.
+      release_date: function (c) {
+        var m = /(?:\b([A-Z][a-z]+) (?:(\d{1,2}), )?)?\b((?:19|20)\d\d)\b/.exec(facts(c));
+        if (!m) return null;
+        var first = m[1] ? Date.parse(m[1] + ' 1, ' + m[3]) : NaN;
+        if (isNaN(first)) return Date.UTC(+m[3], 11, 31, 23);
+        var month = new Date(first).getMonth();
+        return m[2] ? Date.UTC(+m[3], month, +m[2]) : Date.UTC(+m[3], month + 1, 0, 12);
+      },
       price: function (c) { return money(c.querySelector('strong')); },
       discount: function (c) { var b = c.querySelector('.badge-danger'); var m = b && /(\d+)\s*%/.exec(b.textContent); return m ? +m[1] : null; },
       discount_amount: function (c) {
@@ -154,6 +204,8 @@
         return was !== null && now !== null ? was - now : null;
       }
     }[sort];
+    // The sorts that run from the least up, for when the lists don't show it.
+    var rises = ['name', 'price', 'ends_at', 'game_length'].indexOf(sort) >= 0;
     var mine = cardsOf(document);
     // The last page number in a page's page links (0 when it has none).
     var pagesIn = function (root) {
@@ -258,8 +310,8 @@
       var a = c.querySelector("a[href*='/items/']");
       return a ? new URL(a.getAttribute('href'), location.href).pathname : null;
     };
-    // Sorts the cards show run in one order through every page: the lists are read side by side, always taking the
-    // next game in order, 36 to a page. Where each page ended is remembered, so the next one carries on from there
+    // The games run in one order through every page: the lists are read side by side, always taking the next game in
+    // order, 36 to a page. Where each page ended is remembered, so the next one carries on from there
     // and only a few pages are asked for. A page far past the ones seen would take too many, so it is null here
     // and gets the simple merge below.
     var inOrder = function () {
@@ -277,19 +329,80 @@
       var streams = [{}].concat(variants).map(function (variant, i) {
         return { variant: variant, own: i === 0, page: from ? saved.ends[from][i] : 1, cards: null, at: 0, done: false };
       });
+      // The site turns requests away when many come at once: asked again twice, a little later.
+      var ask = function (href, tries) {
+        return fetch(href, { credentials: 'include', cache: 'no-store' }).then(function (r) {
+          // The site answers "not found" past the end of a list; anything else wrong is a failure.
+          if (r.status === 404) return null;
+          if (r.ok) return r.text();
+          if (!tries) throw new Error('status ' + r.status);
+          return new Promise(function (done) { setTimeout(done, (3 - tries) * 1500); }).then(function () { return ask(href, tries - 1); });
+        }).then(function (html) { return typeof html === 'string' ? new DOMParser().parseFromString(html, 'text/html') : html; });
+      };
+      // For sorts the cards don't show, the site's own order comes from the same list without the filters being
+      // merged, which has all of their games among others: a few of its pages, as far as this page needs.
+      var guide = key ? null : { page: (from && saved.guide && saved.guide[from]) || 1, rank: {}, asked: 0, done: false };
+      if (guide) guide.end = guide.last = (guide.page - 1) * size;
+      var guideMore = function (count) {
+        var asks = [];
+        for (var i = 0; i < count; i++) {
+          var u = new URL(base.href);
+          variants.forEach(function (v) { Object.keys(v).forEach(function (k) {
+            if (v[k] !== base.searchParams.get(k)) u.searchParams.delete(k);
+          }); });
+          if (guide.page > 1) u.searchParams.set('page', String(guide.page));
+          guide.page++;
+          guide.asked++;
+          asks.push(ask(u.href, 0));
+        }
+        return Promise.all(asks).then(function (docs) {
+          docs.forEach(function (doc) {
+            var ids = doc ? cardsOf(doc).map(idOf).filter(Boolean) : [];
+            ids.forEach(function (id) { if (!(id in guide.rank)) guide.rank[id] = guide.end; guide.end++; });
+            if (ids.length < size) guide.done = true;
+          });
+        }).catch(function () { guide.done = true; });
+      };
+      // Where a list's next game is in the site's order: known from the guide, or judged from how thinly its list's
+      // games are spread there. Without a guide, its place in its own list.
+      var placeOf = function (s) {
+        var before = (s.page - 1) * size, at = before + s.at + 1;
+        if (!guide || !guide.end) return at;
+        var known = guide.rank[s.ids[s.at]];
+        if (known !== undefined) return known;
+        var spreadOf = function (t) {
+          for (var j = t.ids.length - 1; j >= 0; j--) {
+            if (guide.rank[t.ids[j]] !== undefined) return (guide.rank[t.ids[j]] + 1) / ((t.page - 1) * size + j + 1);
+          }
+          return null;
+        };
+        var spread = spreadOf(s);
+        if (spread !== null) return Math.max(guide.end, at * spread);
+        // Without a platform chosen the site leaves out the ones not set in the account: those lists are mixed in evenly.
+        var platformOf = function (t) { return t.variant['filter[platform]'] || base.searchParams.get('filter[platform]'); };
+        var spreads = [], covered = false;
+        streams.forEach(function (t) {
+          var known = t.ids ? spreadOf(t) : null;
+          if (known === null) return;
+          spreads.push(known);
+          if (platformOf(t) === platformOf(s)) covered = true;
+        });
+        return covered || !spreads.length ? Math.max(guide.end, at * guide.end / (before + 0.5)) : at * Math.min.apply(null, spreads);
+      };
       var load = function (s) {
-        if (s.own && s.page === number && mine.length) { s.cards = mine; s.last = false; return Promise.resolve(); }
+        var got = function (cards) {
+          s.cards = cards.filter(idOf);
+          s.ids = s.cards.map(idOf);
+          s.keys = s.cards.map(function (c) { return key ? key(c) : null; });
+          s.where = {};
+          s.ids.forEach(function (id, i) { s.where[id] = i; });
+        };
+        if (s.own && s.page === number && mine.length) { got(mine); s.last = false; return Promise.resolve(); }
         var u = new URL(base.href);
         Object.keys(s.variant).forEach(function (k) { u.searchParams.set(k, s.variant[k]); });
         if (s.page > 1) u.searchParams.set('page', String(s.page));
-        return fetch(u.href, { credentials: 'include', cache: 'no-store' }).then(function (r) {
-          // The site answers "not found" past the end of a list; anything else wrong is a failure.
-          if (r.status === 404) return null;
-          if (!r.ok) throw new Error('status ' + r.status);
-          return r.text();
-        }).then(function (html) {
-          var doc = html === null ? null : new DOMParser().parseFromString(html, 'text/html');
-          s.cards = doc ? cardsOf(doc).filter(idOf) : [];
+        return ask(u.href, 2).then(function (doc) {
+          got(doc ? cardsOf(doc) : []);
           s.last = s.cards.length < size;
           if (s.cards.length && !sourceDoc) sourceDoc = doc;
         });
@@ -298,7 +411,7 @@
       var ready = function (s) {
         if (s.done) return Promise.resolve();
         if (!s.cards) return load(s).then(function () { s.at = 0; return ready(s); });
-        while (s.at < s.cards.length && (!idOf(s.cards[s.at]) || seen[idOf(s.cards[s.at])])) s.at++;
+        while (s.at < s.cards.length && seen[s.ids[s.at]]) s.at++;
         if (s.at < s.cards.length) return Promise.resolve();
         if (s.last || !s.cards.length) { s.done = true; return Promise.resolve(); }
         s.page++;
@@ -306,32 +419,44 @@
         return ready(s);
       };
       var allReady = function () { return Promise.all(streams.map(ready)); };
-      var before = function (x, y) {
-        if (x === null || y === null) return x !== null && y === null;
-        return x !== y && (x < y) === up;
+      // Whether one list's next game goes ahead of another's: by what the sort goes by, else by its place.
+      var before = function (s, t) {
+        var x = s.keys[s.at], y = t.keys[t.at];
+        if (x !== y && (x === null || y === null)) return y === null;
+        if (x !== y) return (x < y) === up;
+        return placeOf(s) < placeOf(t);
+      };
+      // A game further down in another list comes after the games above it there, unless the guide has its place.
+      var waits = function (s) {
+        var id = s.ids[s.at];
+        if (guide && guide.rank[id] !== undefined) return false;
+        return streams.some(function (t) { return t !== s && !t.done && t.where[id] > t.at; });
       };
       var fill = function (out) {
         return allReady().then(function () {
           if (up === null) {
             streams.forEach(function (s) {
               if (up !== null || !s.cards || s.cards.length < 2) return;
-              var a = key(s.cards[0]), b = key(s.cards[s.cards.length - 1]);
+              var a = s.keys[0], b = s.keys[s.keys.length - 1];
               if (a !== null && b !== null && a !== b) up = a < b;
             });
-            if (up === null) up = sort === 'name' || sort === 'price';
+            if (up === null) up = rises;
           }
           // As many games as the pages in hand allow; then the used-up list gets its next page.
           while (out.length < size) {
-            var best = null;
-            for (var i = 0; i < streams.length; i++) {
-              var s = streams[i];
-              if (s.done) continue;
-              while (s.at < s.cards.length && (!idOf(s.cards[s.at]) || seen[idOf(s.cards[s.at])])) s.at++;
+            var going = streams.filter(function (s) { return !s.done; });
+            for (var i = 0; i < going.length; i++) {
+              var s = going[i];
+              while (s.at < s.cards.length && seen[s.ids[s.at]]) s.at++;
               if (s.at >= s.cards.length) return fill(out);
-              if (!best || before(key(s.cards[s.at]), key(best.cards[best.at]))) best = s;
             }
-            if (!best) break;
-            seen[idOf(best.cards[best.at])] = true;
+            if (!going.length) break;
+            var free = going.filter(function (s) { return !waits(s); });
+            var best = (free.length ? free : going).reduce(function (a, b) { return before(b, a) ? b : a; });
+            var id = best.ids[best.at];
+            if (guide && guide.rank[id] === undefined && !guide.done && guide.asked < 6) return guideMore(2).then(function () { return fill(out); });
+            if (guide && guide.rank[id] !== undefined) guide.last = guide.rank[id];
+            seen[id] = true;
             out.push(best.cards[best.at++]);
           }
           return out;
@@ -344,6 +469,7 @@
           return allReady().then(function () {
             saved.ids[page] = out.map(idOf);
             saved.ends[page] = streams.map(function (s) { return s.page; });
+            if (guide) (saved.guide = saved.guide || {})[page] = Math.floor(guide.last / size) + 1;
             if (page < number) return next();
             saved.up = up;
             try { sessionStorage.setItem(store, JSON.stringify(saved)); } catch (e) {}
@@ -351,7 +477,7 @@
           });
         });
       };
-      return next();
+      return guide ? Promise.all([allReady(), guideMore(2)]).then(next) : next();
     };
     // The simple merge: the same page of each list, put together.
     var samePage = function () {
@@ -374,7 +500,7 @@
           var a = key(l[0]), b = key(l[l.length - 1]);
           if (a !== null && b !== null && a !== b) up = a < b;
         });
-        if (up === null) up = sort === 'name' || sort === 'price';
+        if (up === null) up = rises;
         var entries = [];
         lists.forEach(function (l, li) { l.forEach(function (c, i) { entries.push({ c: c, k: key(c), li: li, i: i }); }); });
         entries.sort(function (x, y) {
@@ -405,7 +531,6 @@
       window.dekuSendControls();
     });
     };
-    if (!key) { samePage(); return; }
     inOrder().then(function (result) {
       if (!result) { samePage(); return; }
       if (!result.cards.length || !place(result.cards, result.doc)) return;
