@@ -118,7 +118,7 @@
     document.querySelectorAll('.pagination_controls').forEach(function (el) { el.style.display = 'none'; });
   }
 
-  // Several platforms or stores at once (the site's filter takes one): the app passes the other combinations (each
+  // Several platforms, stores or genres at once (the site's filter takes one): the app passes the other combinations (each
   // a set of filter values), and the same page of each of their lists is brought in and merged with this one. Sorts
   // the cards show (name, price, discount) are merged in order; the others take each list's games in turn, best
   // first. A game in more than one of the lists shows once.
@@ -202,7 +202,7 @@
       var has = function (n) {
         var u = new URL(base.href);
         u.searchParams.set('page', String(n));
-        return fetch(u.href, { credentials: 'include' }).then(function (r) { return r.text(); }).then(function (html) {
+        return fetch(u.href, { credentials: 'include', cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
           return cardsOf(new DOMParser().parseFromString(html, 'text/html')).length > 0;
         });
       };
@@ -282,7 +282,7 @@
         var u = new URL(base.href);
         Object.keys(s.variant).forEach(function (k) { u.searchParams.set(k, s.variant[k]); });
         if (s.page > 1) u.searchParams.set('page', String(s.page));
-        return fetch(u.href, { credentials: 'include' }).then(function (r) {
+        return fetch(u.href, { credentials: 'include', cache: 'no-store' }).then(function (r) {
           // The site answers "not found" past the end of a list; anything else wrong is a failure.
           if (r.status === 404) return null;
           if (!r.ok) throw new Error('status ' + r.status);
@@ -358,7 +358,7 @@
     Promise.all(variants.map(function (variant) {
       var u = new URL(location.href);
       Object.keys(variant).forEach(function (k) { u.searchParams.set(k, variant[k]); });
-      return fetch(u.href, { credentials: 'include' }).then(function (r) { return r.text(); }).then(function (html) {
+      return fetch(u.href, { credentials: 'include', cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
         var next = !!doc.querySelector('.pagination_controls a.page-link[href*="page="]');
         return { cards: cardsOf(doc), pages: pagesIn(doc), next: next, url: u.href, doc: doc };
@@ -443,7 +443,8 @@
     var n = current + 1;
     if (merging || !current || n > last || !games(document) || (early && early.page === n)) return;
     var asked = early = { page: n, cards: null, at: Date.now() };
-    fetch(pageURL(n), { credentials: 'include' }).then(function (r) {
+    // Not kept by the browser, which would show this copy without its controls when going back to the page.
+    fetch(pageURL(n), { credentials: 'include', cache: 'no-store' }).then(function (r) {
       if (!r.ok || r.redirected) throw new Error('status ' + r.status);
       return r.text();
     }).then(function (html) {

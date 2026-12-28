@@ -192,7 +192,7 @@ fun FiltersSheet(page: SitePage) {
                     }
                 }
             } else if (MULTI_KEYS[shown] != null && page.facetRows.firstOrNull { it.first.title == shown }?.first?.items?.any { it.key == MULTI_KEYS[shown] } == true) {
-                // Several platforms (or stores) can be chosen at once; the sheet stays on the list while they are.
+                // Several platforms (or stores, or genres) can be chosen at once; the sheet stays on the list while they are.
                 val key = MULTI_KEYS.getValue(shown)
                 val items = page.facetRows.first { it.first.title == shown }.first.items.filter { it.key == key }
                 val chosen = page.values(key)
@@ -265,7 +265,7 @@ private fun FieldRows(page: SitePage, facet: ListControls.Facet, applied: () -> 
     }
 }
 
-/** The names chosen in a group that takes several (Platform, Store), when there is the group to name them from. */
+/** The names chosen in a group that takes several (Platform, Store, Genre), when there is the group to name them from. */
 private fun chosenTitles(page: SitePage, title: String): String? {
     val key = MULTI_KEYS[title] ?: return null
     val facet = page.facetRows.firstOrNull { it.first.title == title }?.first ?: return null

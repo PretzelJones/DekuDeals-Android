@@ -20,7 +20,7 @@ There is also [an iPhone version](https://github.com/PretzelJones/DekuDeals-iOS)
 
 **Filters and search**
 - Native Sort and Filters sheets, with Digital / Physical on every list that supports it.
-- Choose several platforms or several stores at once and see the results in one list. (The site takes one at a time.)
+- Choose several platforms, stores or genres at once and see the results in one list. (The site takes one at a time.)
 - A game opened from a list filtered by store shows only that store's prices.
 - Recent searches, narrowed down as you type.
 

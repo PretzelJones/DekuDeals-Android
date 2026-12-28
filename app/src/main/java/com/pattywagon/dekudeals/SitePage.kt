@@ -323,8 +323,43 @@ class SitePage(
     /** Opens another page of the list on screen: at once if the page has it already (see `dekuGoTo`), else by loading it. */
     fun goToPage(number: Int) {
         val current = web.url ?: return
+        // A list still coasting from a flick would carry the new page down with it.
+        stopScrolling()
         web.evaluateJavascript("!!(window.dekuGoTo && window.dekuGoTo($number))") { shown ->
-            if (shown != "true") load(FormatUrl.settingItem(current, "page", number.toString()))
+            if (shown == "true") holdAtTop(SystemClock.uptimeMillis())
+            else {
+                startsAtTop = true
+                load(FormatUrl.settingItem(current, "page", number.toString()))
+            }
+        }
+    }
+
+    /** Set while another page of a list is loading, which starts at its top even if the old one is flicked meanwhile. */
+    private var startsAtTop = false
+
+    /**
+     * The last of a flick can still arrive after the new page shows, and a page full of pictures can take a second to move:
+     * brings it to its top until it has stayed there a moment ([atTop] is when it got there), or until it's touched.
+     */
+    private fun holdAtTop(since: Long, atTop: Long = 0) {
+        val now = SystemClock.uptimeMillis()
+        if (touching || touchEnded > since || now - since > 4000) return
+        val moved = web.scrollY > 0
+        if (moved) {
+            stopScrolling()
+            web.evaluateJavascript("window.scrollTo(0, 0)", null)
+        } else if (atTop > 0 && now - atTop > 500) return
+        main.postDelayed({ holdAtTop(since, if (moved) 0 else if (atTop > 0) atTop else now) }, 50)
+    }
+
+    /** Stops a flick the way a finger does: by touching the page. The touch is called off at once, so nothing is tapped. */
+    private fun stopScrolling() {
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)) {
+            val touch = MotionEvent.obtain(now, now, action, web.width / 2f, web.height / 2f, 0)
+            touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            web.onTouchEvent(touch)
+            touch.recycle()
         }
     }
 
@@ -376,15 +411,15 @@ class SitePage(
     val chips: List<ListControls.Chip>
         get() { val hidden = hiddenFacets; return controls?.chips.orEmpty().filter { it.label !in hidden } }
 
-    /** Merges the lists of the other chosen combinations (platforms × stores) into the page, if there are any. */
+    /** Merges the lists of the other chosen combinations (platforms × stores × genres) into the page, if there are any. */
     private fun mergeChoices() {
         var variants: List<Map<String, String>> = listOf(emptyMap())
-        for (key in listOf(PLATFORM_KEY, STORE_KEY)) {
+        for (key in MULTI_KEYS.values) {
             val chosen = values(key)
             if (chosen.size <= 1) continue
             variants = variants.flatMap { v -> chosen.map { v + (key to it) } }
         }
-        val firsts = listOf(PLATFORM_KEY, STORE_KEY).mapNotNull { key -> values(key).firstOrNull()?.let { key to it } }.toMap()
+        val firsts = MULTI_KEYS.values.mapNotNull { key -> values(key).firstOrNull()?.let { key to it } }.toMap()
         val extra = variants.filter { v -> v.isNotEmpty() && !v.all { firsts[it.key] == it.value } }
         if (extra.isEmpty()) return
         val json = JSONArray(extra.map { v -> org.json.JSONObject(v.toSortedMap() as Map<*, *>) })
@@ -473,7 +508,20 @@ class SitePage(
         if (web.url == null) web.loadUrl(FormatUrl.setting(chosenFormat, root)) else web.reload()
     }
 
-    fun goBack() { if (web.canGoBack()) web.goBack() }
+    fun goBack() {
+        // The web view's own back skips list pages opened by the app's page buttons, as they weren't tapped in the page.
+        if (cameFromSameList()) web.evaluateJavascript("history.back()", null)
+        else if (web.canGoBack()) web.goBack()
+    }
+
+    /** Whether the page before this one is another page of the same list. */
+    private fun cameFromSameList(): Boolean {
+        val history = web.copyBackForwardList()
+        val before = history.getItemAtIndex(history.currentIndex - 1)?.url ?: return false
+        val now = history.currentItem?.url ?: return false
+        return FormatUrl.isList(now) && now != before &&
+            FormatUrl.settingItem(now, "page", "1") == FormatUrl.settingItem(before, "page", "1")
+    }
 
     // The cross-fade between pages
 
@@ -542,6 +590,7 @@ class SitePage(
     /** The new page has replaced the old one (WebView reports this as the page starting). */
     private fun committed(address: String) {
         if (opening != null) openingCommitted = true
+        if (startsAtTop) { startsAtTop = false; holdAtTop(SystemClock.uptimeMillis()) }
         shownUrl = address
         waitingForPage = true
         // The new page shows after a few seconds at most, ready or not.
@@ -603,7 +652,7 @@ class SitePage(
 
         override fun onPageFinished(view: WebView, address: String) {
             loading = false
-            canGoBack = view.canGoBack()
+            canGoBack = view.canGoBack() || cameFromSameList()
             if (!scriptsInstalled) view.evaluateJavascript(SiteScripts.source(context, app.subscriptions), null)
             // Once more, in case the page wasn't there yet when they were sent.
             sentInsets = ""
@@ -618,7 +667,7 @@ class SitePage(
 
         override fun doUpdateVisitedHistory(view: WebView, address: String, isReload: Boolean) {
             url = address
-            canGoBack = view.canGoBack()
+            canGoBack = view.canGoBack() || cameFromSameList()
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -681,5 +730,6 @@ class SitePage(
 
 const val PLATFORM_KEY = "filter[platform]"
 const val STORE_KEY = "filter[store]"
+const val GENRE_KEY = "filter[genre]"
 /** The groups that take several choices at once, and their filters. */
-val MULTI_KEYS = mapOf("Platform" to PLATFORM_KEY, "Store" to STORE_KEY)
+val MULTI_KEYS = mapOf("Platform" to PLATFORM_KEY, "Store" to STORE_KEY, "Genre" to GENRE_KEY)

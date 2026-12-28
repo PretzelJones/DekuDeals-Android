@@ -42,7 +42,9 @@ def dedent(body):
 
 source = "\n".join(open(os.path.join(IOS, f)).read() for f in sorted(os.listdir(IOS)) if f.endswith(".swift"))
 constants = {}
-for name, expr in re.findall(r"static let (\w+CSS) = ((?:\"(?:[^\"\\]|\\.)*\"\s*(?://[^\n]*\n\s*)?\+?\s*)+)", source):
+# Comments between the pieces of a style can hold quoted words, which aren't part of it.
+uncommented = re.sub(r"^\s*//[^\n]*\n", "", source, flags=re.M)
+for name, expr in re.findall(r"static let (\w+CSS) = ((?:\"(?:[^\"\\]|\\.)*\"\s*\+?\s*)+)", uncommented):
     constants[name] = swift_literals(expr)
 # A set of CSS rules under one parent: `let grid = "..."`, then (selector, declarations) pairs.
 for name, grid, rules in re.findall(r'static let (\w+CSS): String = \{\n\s*let grid = "([^"]*)"\n(.*?)\n    \}\(\)', source, re.S):

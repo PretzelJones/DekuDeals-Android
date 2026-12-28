@@ -78,6 +78,14 @@ class FormatUrlTest {
             url("/games?filter%5Bprice%5D=low&sort=price&page=2"), setOf("filter[price]", "filter[price_range][min]"), listOf("filter[price_range][min]" to "5")))
     }
 
+    @Test fun valuesWithSpacesReadTheSameHoweverTheyAreWritten() {
+        for (query in listOf("filter[genre]=Board+Game", "filter%5Bgenre%5D=Board%20Game")) {
+            assertEquals("Board Game", FormatUrl.value("filter[genre]", url("/games?$query")))
+        }
+        assertEquals("Health & Fitness", FormatUrl.value("filter[genre]", url("/games?filter[genre]=Health+%26+Fitness")))
+        assertEquals("Health & Fitness", FormatUrl.value("filter[genre]", FormatUrl.settingItem(url("/games"), "filter[genre]", "Health & Fitness")))
+    }
+
     @Test fun filtersAreArrangedInTheSameOrder() {
         val site = listOf("Type", "Platform", "Store", "Discount", "Price", "Demo", "Multiplayer", "Genre", "Community rating",
             "Critic score", "Language", "ESRB Rating", "Exclude")
