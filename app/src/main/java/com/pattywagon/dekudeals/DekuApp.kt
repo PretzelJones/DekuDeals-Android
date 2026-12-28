@@ -178,7 +178,7 @@ fun DekuApp(app: AppState) {
 
     when (page.panel) {
         ControlPanel.SORT -> SortSheet(page)
-        ControlPanel.FILTERS -> FiltersSheet(page)
+        ControlPanel.FILTERS -> FiltersSheet(page, app.genreSets)
         ControlPanel.FORMAT -> FormatSheet(page)
         null -> {}
     }

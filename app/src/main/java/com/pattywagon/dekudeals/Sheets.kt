@@ -1,7 +1,8 @@
 package com.pattywagon.dekudeals
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,8 +19,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,10 +78,12 @@ private fun Sheet(page: SitePage, title: String, full: Boolean = false, back: ((
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChoiceRow(title: String, checked: Boolean = false, chevron: Boolean = false, detail: String? = null,
-                      color: Color = MaterialTheme.colorScheme.onSurface, trailing: (@Composable () -> Unit)? = null, action: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = action).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                      color: Color = MaterialTheme.colorScheme.onSurface, trailing: (@Composable () -> Unit)? = null,
+                      held: (() -> Unit)? = null, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = if (held == null) null else "Rename or delete", onLongClick = held, onClick = action).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 17.sp, color = color, modifier = Modifier.weight(1f))
         if (detail != null) {
             Text(detail, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 1,
@@ -133,7 +140,7 @@ private const val FORMAT_ROW = "app.format"
  * rating) is one row. The sheet stays open while filters change, until it is swiped away or Done is tapped.
  */
 @Composable
-fun FiltersSheet(page: SitePage) {
+fun FiltersSheet(page: SitePage, saved: GenreSets) {
     var path by remember { mutableStateOf<String?>(null) }
     val shown = path
     val format = FormatUrl.format(page.url)
@@ -197,6 +204,7 @@ fun FiltersSheet(page: SitePage) {
                 val items = page.facetRows.first { it.first.title == shown }.first.items.filter { it.key == key }
                 val chosen = page.values(key)
                 val values = items.mapNotNull { it.value }
+                if (key == GENRE_KEY) item { SavedGenres(page, saved, items, chosen) }
                 item {
                     Rows(items.size) { i ->
                         val item = items[i]
@@ -243,6 +251,65 @@ fun FiltersSheet(page: SitePage) {
             }
         }
     }
+}
+
+/**
+ * The saved genre sets, above the genres: a tap chooses one (or clears it), holding one renames or deletes it. Always
+ * there, so the genres don't move as they are chosen; saving waits for two or more that aren't a set yet.
+ */
+@Composable
+private fun SavedGenres(page: SitePage, saved: GenreSets, items: List<ListControls.Choice>, chosen: List<String>) {
+    val values = items.mapNotNull { it.value }
+    val sets = saved.sets
+    val unsaved = chosen.size > 1 && sets.none { it.isChosen(chosen, values) }
+    var saving by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<GenreSet?>(null) }
+    var menu by remember { mutableStateOf<GenreSet?>(null) }
+    Column {
+        GroupHeader("Saved")
+        Rows(sets.size + 1) { i ->
+            if (i < sets.size) {
+                val set = sets[i]
+                val on = set.isChosen(chosen, values)
+                val genres = set.genres(values)
+                Box {
+                    ChoiceRow(set.name, checked = on, held = { menu = set },
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (genres.isEmpty()) 0.38f else 1f)) {
+                        if (genres.isNotEmpty()) page.setValues(if (on) emptyList() else genres, GENRE_KEY)
+                    }
+                    DropdownMenu(menu == set, onDismissRequest = { menu = null }) {
+                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = null; renaming = set })
+                        DropdownMenuItem(text = { Text("Delete", color = Color(0xFFE5484D)) }, onClick = { menu = null; saved.remove(set) })
+                    }
+                }
+            } else {
+                val color = if (unsaved) Theme.blue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                ChoiceRow("Save this selection", color = color,
+                    trailing = { Icon(Icons.Filled.Add, null, tint = color, modifier = Modifier.size(20.dp)) }) { if (unsaved) saving = true }
+            }
+        }
+        if (sets.isEmpty()) Text("Choose two or more genres to save them together.", fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(start = 16.dp, top = 6.dp))
+        GroupHeader("Genres")
+    }
+    if (saving) NameDialog("Save genres", "Save", items.filter { it.value in chosen }.joinToString(", ") { it.title },
+        "A saved set with the same name is replaced.", close = { saving = false }) { saved.save(it, chosen) }
+    renaming?.let { set -> NameDialog("Rename", "Rename", set.name, null, close = { renaming = null }) { saved.rename(set.name, it) } }
+}
+
+/** Asks for a name, starting from [start]. */
+@Composable
+private fun NameDialog(title: String, button: String, start: String, note: String?, close: () -> Unit, done: (String) -> Unit) {
+    var name by remember { mutableStateOf(start) }
+    AlertDialog(onDismissRequest = close, title = { Text(title) },
+        text = {
+            Column {
+                if (note != null) Text(note, modifier = Modifier.padding(bottom = 12.dp))
+                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(onClick = { done(name); close() }, enabled = name.isNotBlank()) { Text(button) } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
 }
 
 /** A facet's typed values (price range, minimum rating) and its Apply button. */

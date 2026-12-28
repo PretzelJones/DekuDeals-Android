@@ -21,6 +21,7 @@ There is also [an iPhone version](https://github.com/PretzelJones/DekuDeals-iOS)
 **Filters and search**
 - Native Sort and Filters sheets, with Digital / Physical on every list that supports it.
 - Choose several platforms, stores or genres at once and see the results in one list. (The site takes one at a time.)
+- Save a set of genres under a name and choose it again with one tap, on any list.
 - A game opened from a list filtered by store shows only that store's prices.
 - Recent searches, narrowed down as you type.
 
@@ -95,6 +96,7 @@ send its sort and filter options to the native controls.
 | --- | --- |
 | `DekuApp.kt` | Tabs, top bar, floating bars, Browse menu and account sheet |
 | `Sheets.kt` | Sort, Format and Filters sheets |
+| `GenreSets.kt` | Saved genre sets |
 | `SitePage.kt` | One tab's web view: navigation, scrolling, filters and page changes |
 | `SiteScripts.kt` | Adds the page scripts and connects them to the app |
 | `FormatUrl.kt` | Rules for the site's filter addresses |
