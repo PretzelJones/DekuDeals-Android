@@ -24,7 +24,18 @@ data class ListControls(
     data class Choice(val title: String, val href: String, val active: Boolean = false, val key: String? = null, val value: String? = null)
     data class Chip(val label: String, val value: String, val href: String)
     data class Field(val name: String, val placeholder: String)
-    data class Facet(val title: String, val items: List<Choice>, val fields: List<Field>, val form: Int)
+    data class Facet(val title: String, val items: List<Choice>, val fields: List<Field>, val form: Int) {
+        /** With the choices it doesn't have yet. */
+        fun adding(more: List<Choice>): Facet {
+            val new = more.filter { choice -> items.none { it.key == choice.key && it.value == choice.value } }
+            return if (new.isEmpty()) this else copy(items = items + new)
+        }
+
+        /** As [facet] reads it. */
+        fun json(): JSONObject = JSONObject().put("title", title).put("form", form)
+            .put("items", JSONArray(items.map { JSONObject().put("title", it.title).put("href", it.href).put("key", it.key).put("value", it.value) }))
+            .put("fields", JSONArray(fields.map { JSONObject().put("name", it.name).put("placeholder", it.placeholder) }))
+    }
 
     companion object {
         fun parse(text: String): ListControls? = try {
@@ -33,14 +44,7 @@ data class ListControls(
                 sortTitle = o.optString("sortTitle"),
                 sorts = o.optJSONArray("sorts").objects().map(::choice),
                 chips = o.optJSONArray("chips").objects().map { Chip(it.optString("label"), it.optString("value"), it.optString("href")) },
-                facets = o.optJSONArray("facets").objects().map { f ->
-                    Facet(
-                        title = f.optString("title"),
-                        items = f.optJSONArray("items").objects().map(::choice),
-                        fields = f.optJSONArray("fields").objects().map { Field(it.optString("name"), it.optString("placeholder")) },
-                        form = f.optInt("form", -1),
-                    )
-                },
+                facets = o.optJSONArray("facets").objects().map(::facet),
                 takesFormat = o.optBoolean("takesFormat", false),
                 storeSale = o.optBoolean("storeSale", false),
                 layout = o.optJSONObject("layout")?.let(::choice),
@@ -51,6 +55,13 @@ data class ListControls(
         } catch (e: Exception) {
             null
         }
+
+        fun facet(f: JSONObject) = Facet(
+            title = f.optString("title"),
+            items = f.optJSONArray("items").objects().map(::choice),
+            fields = f.optJSONArray("fields").objects().map { Field(it.optString("name"), it.optString("placeholder")) },
+            form = f.optInt("form", -1),
+        )
 
         private fun choice(o: JSONObject) = Choice(
             title = o.optString("title"),

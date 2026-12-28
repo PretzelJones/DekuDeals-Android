@@ -157,7 +157,7 @@ fun DekuApp(app: AppState) {
                     if (tab == SiteTab.BROWSE) {
                         // The menu stays until the chosen page is showing behind it.
                         AnimatedVisibility(browseMenu && tab == selection, enter = fadeIn(), exit = fadeOut(tween(250))) {
-                            BrowseMenu(app.menu, topBarBottom, navBar) { url -> tabPage.open(url) { browseMenu = false } }
+                            BrowseMenu(app.menu, topBarBottom, navBar) { url -> tabPage.openFromMenu(url) { browseMenu = false } }
                         }
                     }
                 }
@@ -178,7 +178,7 @@ fun DekuApp(app: AppState) {
 
     when (page.panel) {
         ControlPanel.SORT -> SortSheet(page)
-        ControlPanel.FILTERS -> FiltersSheet(page, app.genreSets)
+        ControlPanel.FILTERS -> FiltersSheet(page, app.genreSets, app.savedFilters)
         ControlPanel.FORMAT -> FormatSheet(page)
         null -> {}
     }

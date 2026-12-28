@@ -250,6 +250,9 @@ class SitePage(
     private val fieldCache = mutableMapOf<String, ListControls.Facet>()
     private val facetOrder = mutableMapOf<String, MutableList<String>>()
 
+    private fun knownChoices(title: String, path: String) = facetCache["$path|$title"] ?: app.seenFacets.choices(title)
+    private fun knownFields(title: String, path: String) = fieldCache["$path|$title"] ?: app.seenFacets.fields(title)
+
     private fun path(): String = web.url?.let { Uri.parse(it).path } ?: ""
 
     private fun receiveControls(controls: ListControls) {
@@ -267,6 +270,8 @@ class SitePage(
             context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putStringSet("formatListPaths", FormatUrl.learned).apply()
         }
         mergeChoices()
+        // The plain games list has every choice; the others (and filtered ones) only add to them.
+        app.seenFacets.note(controls.facets, replacing = path == "/games" && controls.chips.isEmpty())
         for (facet in controls.facets) {
             val order = facetOrder.getOrPut(path) { mutableListOf() }
             if (facet.title !in order) order.add(facet.title)
@@ -287,7 +292,7 @@ class SitePage(
             val controls = controls ?: return emptyList()
             val path = path()
             val present = controls.facets.filter { it.form >= 0 }
-            val used = controls.chips.mapNotNull { fieldCache["$path|${it.label}"] }
+            val used = controls.chips.mapNotNull { knownFields(it.label, path) }
             return present + used.filter { facet -> present.none { it.title == facet.title } }
         }
 
@@ -304,13 +309,19 @@ class SitePage(
                 val chip = controls.chips.firstOrNull { it.label == title }
                 val cached = facetCache["$path|$title"]
                 val present = controls.facets.firstOrNull { it.title == title }
-                val inUse = cached ?: fieldCache["$path|$title"]
+                val inUse = knownChoices(title, path) ?: knownFields(title, path)
                 if (chip != null && inUse != null) { rows.add(inUse to chip); seen.add(title) }
                 else if (present != null) { rows.add(present to null); seen.add(title) }
                 // In use without the site showing it (or a choice for it): still offered, so it can be changed.
                 else if (cached != null) { rows.add(cached to null); seen.add(title) }
             }
             for (facet in controls.facets) if (facet.title !in seen && facet.title !in hidden) rows.add(facet to null)
+            for (chip in controls.chips) {
+                if (chip.label in seen || chip.label in hidden) continue
+                val known = knownChoices(chip.label, path) ?: knownFields(chip.label, path) ?: continue
+                rows.add(known to chip)
+                seen.add(chip.label)
+            }
             return FilterOrder.arranged(rows) { it.first.title }
         }
 
@@ -436,7 +447,7 @@ class SitePage(
     fun setFields(facet: ListControls.Facet, values: Map<String, String>) {
         val current = web.url ?: return
         val names = facet.fields.map { it.name }
-        val choices = facetCache["${path()}|${facet.title}"]?.items.orEmpty().mapNotNull { it.key }
+        val choices = knownChoices(facet.title, path())?.items.orEmpty().mapNotNull { it.key }
         val typed = names.mapNotNull { name -> values[name]?.trim()?.takeIf { it.isNotEmpty() }?.let { name to it } }
         replace(FormatUrl.settingItems(current, (names + choices).toSet(), typed))
     }
@@ -454,6 +465,75 @@ class SitePage(
         chosenFormat = Format.ALL
         chosenSets = emptyMap()
         replace(FormatUrl.clearingFilters(current, keeping))
+    }
+
+    // Saved filters
+
+    /** The console maker's store whose own sales the list is, unless that store was picked in the filter sheet. */
+    private val saleStore: String?
+        get() {
+            val current = url ?: return null
+            val path = Uri.parse(current).path ?: ""
+            SavedFilter.storeOfPath(path)?.let { return it }
+            val store = values(STORE_KEY).singleOrNull() ?: return null
+            return store.takeIf {
+                it in SavedFilter.ownStores && FormatUrl.value("filter[discount]", current) == "discounted" && pickedStore != path to it
+            }
+        }
+
+    /** Every filter in use on the list (the store of a store's own sales is the list itself, not a filter). */
+    val filtersInUse: Map<String, List<String>>
+        get() {
+            val current = url ?: return emptyMap()
+            val found = FormatUrl.filters(current).mapValues { (key, value) -> if (key in MULTI_KEYS.values) values(key) else listOf(value) }
+            return if (saleStore != null) found - STORE_KEY else found
+        }
+
+    /** The sort chosen for the list; null for the list's own. */
+    val chosenSort: String? get() = url?.let { FormatUrl.value("sort", it) }
+
+    /** Whether the list shows what a saved filter chooses, its sort aside. */
+    fun shows(saved: SavedFilter): Boolean {
+        val filters = saved.fitted(saleStore)
+        return filters.isNotEmpty() && SavedFilter.same(filters, filtersInUse)
+    }
+
+    fun hasSortOf(saved: SavedFilter): Boolean {
+        val sort = saved.sort ?: return true
+        val own = controls?.sorts?.firstOrNull { it.active }?.let { FormatUrl.value("sort", FormatUrl.link(it.href)) }
+        return sort == (chosenSort ?: own)
+    }
+
+    /** Puts a saved filter in place of the list's filters. */
+    fun apply(saved: SavedFilter) {
+        val current = web.url ?: return
+        val store = saleStore
+        val filters = saved.fitted(store)
+        val base = FormatUrl.clearingFilters(current, if (store == null) emptySet() else setOf(STORE_KEY))
+        chosenFormat = Format.of(filters[FormatUrl.LIST_PARAMETER]?.firstOrNull()) ?: Format.ALL
+        remember(filters, Uri.parse(current).path ?: "")
+        replace(adding(filters, saved.sort, base))
+    }
+
+    /** Opens a list from the Browse menu, starting with the default filter if there is one. */
+    fun openFromMenu(target: String, then: (() -> Unit)? = null) {
+        val (found, sort) = app.savedFilters.standard?.opening(target) ?: return open(target, then)
+        // A format chosen in this tab goes on being used.
+        val filters = if (chosenFormat != Format.ALL) found - FormatUrl.LIST_PARAMETER else found
+        remember(filters, Uri.parse(target).path ?: "")
+        open(adding(filters, sort, target), then)
+    }
+
+    private fun adding(filters: Map<String, List<String>>, sort: String?, address: String): String {
+        val items = filters.toSortedMap().mapNotNull { (key, values) -> values.firstOrNull()?.let { key to it } } +
+            listOfNotNull(sort?.let { "sort" to it })
+        return FormatUrl.settingItems(address, items.map { it.first }.toSet(), items)
+    }
+
+    /** Notes the choices of the groups that take several, which the list's address has only the first of. */
+    private fun remember(filters: Map<String, List<String>>, path: String) {
+        chosenSets = MULTI_KEYS.values.mapNotNull { key -> filters[key]?.takeIf { it.size > 1 }?.let { key to (path to it) } }.toMap()
+        pickedStore = filters[STORE_KEY]?.firstOrNull()?.let { path to it }
     }
 
     // Loading

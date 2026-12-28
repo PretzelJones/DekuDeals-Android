@@ -128,6 +128,14 @@ object FormatUrl {
     /** The URL without one query item (and without `page`). */
     fun removingItem(url: String, key: String): String = withQuery(url, rawItems(url).filter { name(it) != key && name(it) != "page" })
 
+    /** The lists of the Browse menu that a default filter applies to (not the user's own lists, hardware and the like). */
+    fun takesDefault(url: String) = path(url).let { it in allFormatsPaths || it == "/eshop-sales" || it == "/trending" }
+
+    /** The filters in a list's address, without the switches the app adds itself. */
+    fun filters(url: String): Map<String, String> = rawItems(url).map { name(it) }
+        .filter { name -> name != ALL_FORMATS && name != ALL_PLATFORMS && listOf("filter[", "include[", "exclude[").any { name.startsWith(it) } }
+        .associateWith { value(it, url) ?: "" }
+
     // Query helpers
 
     private fun encode(key: String) = key.replace("[", "%5B").replace("]", "%5D")

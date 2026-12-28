@@ -15,6 +15,8 @@ class AppState(private val context: Context) {
     val gamePass = GamePass(context, subscriptions)
     val searchHistory = SearchHistory(context)
     val genreSets = GenreSets(context)
+    val savedFilters = SavedFilters(context)
+    val seenFacets = SeenFacets(context)
     val profilePicture = ProfilePicture(context)
 
     private val pages = mutableMapOf<SiteTab, SitePage>()

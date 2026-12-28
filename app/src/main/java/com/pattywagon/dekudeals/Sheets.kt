@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -140,18 +143,21 @@ private const val FORMAT_ROW = "app.format"
  * rating) is one row. The sheet stays open while filters change, until it is swiped away or Done is tapped.
  */
 @Composable
-fun FiltersSheet(page: SitePage, saved: GenreSets) {
+fun FiltersSheet(page: SitePage, saved: GenreSets, savedFilters: SavedFilters) {
     var path by remember { mutableStateOf<String?>(null) }
     val shown = path
     val format = FormatUrl.format(page.url)
     val fieldFacets = page.fieldFacets
+    val filtersState = rememberLazyListState()
     Sheet(page, if (shown == null) "Filters" else if (shown == FORMAT_ROW) "Format" else shown, full = true,
         back = if (shown == null) null else ({ path = null })) {
         // The sheet keeps its height as it moves between the list and a group's choices.
-        LazyColumn(Modifier.fillMaxHeight(0.9f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+        // Each group starts at its top; the list of filters keeps its place.
+        LazyColumn(Modifier.fillMaxHeight(0.9f), state = if (shown == null) filtersState else remember(shown) { LazyListState() }, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             if (shown == null) {
                 val chips = page.chips
                 val chosen = format?.takeIf { it.inUse }
+                item { SavedFilterRows(page, savedFilters, chosen) }
                 if (chips.isNotEmpty() || chosen != null) {
                     item { GroupHeader("In use") }
                     item {
@@ -251,6 +257,56 @@ fun FiltersSheet(page: SitePage, saved: GenreSets) {
             }
         }
     }
+}
+
+/**
+ * The saved filters: a tap uses one in place of the filters in use, or clears it; its menu (or holding it) makes it the
+ * default, renames or deletes it. Always there, like the saved genres.
+ */
+@Composable
+private fun SavedFilterRows(page: SitePage, saved: SavedFilters, format: Format?) {
+    val all = saved.all
+    val shown = all.filter { page.shows(it) }
+    val exact = shown.filter { page.hasSortOf(it) }
+    val canSave = page.filtersInUse.isNotEmpty() && shown.none { it.sort == page.chosenSort }
+    var saving by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<SavedFilter?>(null) }
+    var menu by remember { mutableStateOf<String?>(null) }
+    val faint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+    Column {
+        GroupHeader("Saved")
+        Rows(all.size + 1) { i ->
+            if (i < all.size) {
+                val item = all[i]
+                // One that differs only in its sort is checked too, unless another matches entirely.
+                val on = item in exact || (exact.isEmpty() && item in shown)
+                ChoiceRow(item.name, checked = on, detail = if (item.isDefault) "Default" else null, held = { menu = item.name }, trailing = {
+                    Box {
+                        IconButton(onClick = { menu = item.name }, modifier = Modifier.padding(start = 8.dp).size(24.dp)) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Options for ${item.name}", tint = faint)
+                        }
+                        DropdownMenu(menu == item.name, onDismissRequest = { menu = null }) {
+                            DropdownMenuItem(text = { Text(if (item.isDefault) "Stop using as default" else "Use as default") },
+                                onClick = { menu = null; saved.setDefault(if (item.isDefault) null else item) })
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = null; renaming = item })
+                            DropdownMenuItem(text = { Text("Delete", color = Color(0xFFE5484D)) }, onClick = { menu = null; saved.remove(item) })
+                        }
+                    }
+                }) { if (item in exact) page.clearFilters() else page.apply(item) }
+            } else {
+                val color = if (canSave) Theme.blue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                ChoiceRow("Save these filters", color = color,
+                    trailing = { Icon(Icons.Filled.Add, null, tint = color, modifier = Modifier.size(20.dp)) }) { if (canSave) saving = true }
+            }
+        }
+        val note = if (all.isEmpty()) "Choose filters below, then save them to use again with one tap."
+            else if (saved.standard != null) "Lists opened from Browse start with the default." else null
+        if (note != null) Text(note, fontSize = 13.sp, color = faint, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
+    }
+    if (saving) NameDialog("Save filters", "Save",
+        (listOfNotNull(format?.title) + page.chips.map { chosenTitles(page, it.label) ?: it.value }).joinToString(", "),
+        "A saved filter with the same name is replaced.", close = { saving = false }) { saved.save(it, page.filtersInUse, page.chosenSort) }
+    renaming?.let { item -> NameDialog("Rename", "Rename", item.name, null, close = { renaming = null }) { saved.rename(item.name, it) } }
 }
 
 /**
